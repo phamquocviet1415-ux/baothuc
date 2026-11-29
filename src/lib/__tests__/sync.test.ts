@@ -257,6 +257,35 @@ describe('worker status client', () => {
     expect(status).toEqual({ ok: false, reachable: true, authOk: false });
   });
 
+  it('returns reachable=false on non-auth HTTP error (e.g. 404/500)', async () => {
+    await setSetting('apiBaseUrl', 'https://worker.example.com');
+    await setSetting('appSecret', 'secret123');
+    const fakeFetch = vi.fn().mockResolvedValue(new Response('Not Found', { status: 404 }));
+
+    const status = await fetchWorkerStatus(fakeFetch as unknown as typeof fetch);
+    expect(status).toEqual({ ok: false, reachable: false, authOk: false });
+  });
+
+  it('returns unreachable on HTTP 200 with non-JSON body', async () => {
+    await setSetting('apiBaseUrl', 'https://wrong-site.example.com');
+    await setSetting('appSecret', '  secret123  ');
+    const fakeFetch = vi.fn().mockResolvedValue(
+      new Response('<!doctype html><html><body>SPA</body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      })
+    );
+
+    const status = await fetchWorkerStatus(fakeFetch as unknown as typeof fetch);
+    expect(fakeFetch).toHaveBeenCalledWith(
+      'https://wrong-site.example.com/api/status',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer secret123' }),
+      })
+    );
+    expect(status).toEqual({ ok: false, reachable: false, authOk: false });
+  });
+
   it('falls back to cachedWorkerStatus with ok=false and reachable=false on network error', async () => {
     await setSetting('apiBaseUrl', 'https://worker.example.com');
     await setSetting('appSecret', 'secret123');

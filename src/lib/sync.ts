@@ -43,10 +43,11 @@ async function getWorkerConfig(): Promise<WorkerConfig | null> {
     getSetting('appSecret'),
   ]);
   const baseUrl = rawUrl?.trim().replace(/\/+$/, '') ?? '';
-  if (!baseUrl || !rawSecret?.trim()) {
+  const appSecret = rawSecret?.trim() ?? '';
+  if (!baseUrl || !appSecret) {
     return null;
   }
-  return { baseUrl, appSecret: rawSecret };
+  return { baseUrl, appSecret };
 }
 
 function authHeaders(appSecret: string, hasJsonBody: boolean): Record<string, string> {
@@ -161,11 +162,25 @@ export async function fetchWorkerStatus(
     return { ok: false, reachable: false, authOk: false };
   }
 
-  if (res.status === 401 || res.status === 403 || !res.ok) {
+  if (res.status === 401 || res.status === 403) {
     return { ok: false, reachable: true, authOk: false };
   }
 
-  const data = (await res.json()) as Partial<WorkerStatus>;
+  if (!res.ok) {
+    return { ok: false, reachable: false, authOk: false };
+  }
+
+  let data: Partial<WorkerStatus>;
+  try {
+    const parsed: unknown = await res.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, reachable: false, authOk: false };
+    }
+    data = parsed as Partial<WorkerStatus>;
+  } catch {
+    return { ok: false, reachable: false, authOk: false };
+  }
+
   const status: WorkerStatus = {
     ok: true,
     ...data,

@@ -1,0 +1,134 @@
+# Thiết kế: Reminders + Ma trận Eisenhower (PWA) nhắc qua Zalo Bot
+
+Ngày: 2026-11-29 · Trạng thái: chờ duyệt
+
+## 1. Mục đích & lý do
+
+Một ứng dụng nhắc việc kiểu Apple Reminders cho **một người dùng duy nhất** (chủ repo), dùng trên điện thoại bằng một tay, kết hợp Ma trận Eisenhower để biết việc nào làm trước. App phải dùng được khi mất mạng; **mọi thông báo nhắc nhở được gửi qua Zalo Bot** của người dùng (đã có token) để nhắc đúng giờ cả khi điện thoại khóa / app đóng.
+
+## 2. Mục tiêu
+
+- PWA cài ra màn hình chính (iOS Safari, Android Chrome), chạy offline 100% cho thao tác dữ liệu.
+- Ma trận 4 ô (Q1 Làm ngay – đỏ, Q2 Lên lịch – xanh dương, Q3 Ủy quyền – vàng cam, Q4 Để sau – xám), đổi ô bằng 1 chạm.
+- Smart lists: Hôm nay (hôm nay + quá hạn, chưa xong), Lịch trình (có ngày, nhóm theo ngày), Tất cả (chưa xong, nhóm theo List).
+- Quick Add bottom sheet có bộ tách từ khóa tiếng Việt + nút nhanh [Hôm nay] [Ngày mai] [Quan trọng] [Khẩn cấp].
+- Nhắc việc qua Zalo Bot, do server (Cloudflare Worker) gửi đúng giờ.
+- Deploy: GitHub + Cloudflare Pages (frontend) + Cloudflare Worker (API/cron).
+
+## 3. Không làm (non-goals)
+
+- Nhiều người dùng, đăng nhập, tài khoản.
+- Đồng bộ dữ liệu đầy đủ hai chiều giữa nhiều thiết bị (server chỉ giữ lịch nhắc, không phải nguồn dữ liệu chính).
+- Thông báo trình duyệt (Notification API / Web Push) — thay hoàn toàn bằng Zalo.
+- Kéo-thả sắp xếp thủ công (trường `quadrantSortOrder` vẫn được lưu và dùng để sắp xếp; việc mới thêm vào cuối ô).
+- Quy tắc lặp phức tạp (chỉ: hằng ngày, hằng tuần, hằng tháng).
+
+## 4. Anti-goals (coi là thất bại dù “chạy được”)
+
+- Token Zalo Bot xuất hiện trong mã frontend, repo git, hoặc chat.
+- API Worker ai cũng gọi được (bị spam tin nhắn Zalo).
+- App không mở được / không thêm được việc khi mất mạng.
+- Gửi trùng lặp nhiều tin cho cùng một lần nhắc, hoặc xả hàng loạt tin cũ sau khi Worker ngừng một thời gian.
+
+## 5. Ràng buộc
+
+- Stack (người dùng chọn): React + Vite + TypeScript, Tailwind CSS (`100dvh`, dark mode theo hệ thống), `lucide-react`, `dexie`, `vite-plugin-pwa`.
+- `public/_redirects` = `/* /index.html 200`.
+- Máy dev: Windows, Node 26; PowerShell chặn `npm.ps1` → hướng dẫn dùng `npm.cmd` hoặc đổi ExecutionPolicy.
+- Múi giờ người dùng: `Asia/Ho_Chi_Minh`.
+- Zalo Bot API: `POST https://bot-api.zaloplatforms.com/bot<TOKEN>/sendMessage` body `{chat_id, text}` (text ≤ 2000 ký tự); `getUpdates` để đọc tin người dùng gửi tới bot.
+
+## 6. Các hướng đã cân nhắc
+
+| Hướng | Ưu | Nhược | Kết luận |
+|---|---|---|---|
+| **A. Pages (PWA) + Worker riêng (D1 + Cron Trigger mỗi phút)** | Nhắc đúng giờ khi app đóng; token nằm ở server; miễn phí, cùng Cloudflare | Thêm 1 thành phần deploy; tiêu đề việc có hẹn giờ được lưu trên Cloudflare | **Chọn** |
+| B. Gọi Zalo API trực tiếp từ trình duyệt | Không cần server | Lộ token; chỉ chạy khi app mở; có thể bị CORS | Loại |
+| C. Pages Functions | Chung một project | Pages Functions không có Cron Trigger → vẫn cần Worker | Loại |
+
+Người dùng đã chọn: gửi toàn bộ thông báo qua Zalo; một người dùng.
+
+## 7. Kiến trúc
+
+```
+baothuc/
+├── (root)  PWA: Vite + React + TS  → Cloudflare Pages
+└── worker/ Cloudflare Worker + D1 → API + cron gửi Zalo
+```
+
+```mermaid
+flowchart LR
+  App["PWA (Dexie, offline)"] -- "khi online: PUT /api/reminders (Bearer APP_SECRET)" --> W["Worker"]
+  W --> D1[("D1: reminders, settings")]
+  Cron["Cron mỗi phút"] --> W
+  W -- "sendMessage" --> Z["Zalo Bot API"]
+  W -- "getUpdates (liên kết chat_id)" --> Z
+```
+
+### 7.1 Dữ liệu cục bộ (Dexie `RemindersEisenhowerDB`)
+
+- `lists`: `id` (UUID, `crypto.randomUUID()`), `title`, `colorHex`, `iconName`, `sortOrder`, `updatedAt`, `deletedAt`.
+- `reminders`: đúng các trường trong yêu cầu (`id, listId, title, notes?, dueDate?, hasTime, isCompleted, completedAt?, isImportant, isUrgent, quadrantSortOrder, rrule?, updatedAt, deletedAt`) **+ `syncedAt?`** (ISO; *quyết định của builder*) để biết bản ghi nào cần đẩy lên Worker (`updatedAt > syncedAt`).
+- Bảng phụ `settings` (key/value) cho: `apiBaseUrl`, `appSecret`, cờ đã seed.
+- Xóa = soft delete (`deletedAt`); mọi truy vấn lọc `deletedAt` rỗng.
+- Seed lần đầu: List "Cá nhân" + 4 lời nhắc mẫu, mỗi ô Q1–Q4 một việc.
+
+### 7.2 Logic nghiệp vụ
+
+- **Ô ma trận** suy ra từ (`isImportant`, `isUrgent`). Đổi ô = set 2 cờ + đặt `quadrantSortOrder` cuối ô mới.
+- **Tự động khẩn cấp:** khi tạo/sửa mà `dueDate` nằm trong 24h tới (hoặc đã quá hạn) → bật `isUrgent = true` mặc định trong form (người dùng tắt được). Không tự đổi ngầm về sau.
+- **Lặp lại:** `rrule` ∈ `FREQ=DAILY | FREQ=WEEKLY | FREQ=MONTHLY`. Khi đánh dấu xong một việc lặp → tạo bản ghi mới cùng nội dung/ô với `dueDate` kế tiếp (tháng: giữ ngày, kẹp về ngày cuối tháng nếu thiếu).
+- **Giờ gửi nhắc (`notifyAt`):** `hasTime = true` → đúng `dueDate`; cả ngày → **08:00 giờ VN** của ngày đó (*quyết định của builder*).
+
+### 7.3 Bộ tách từ khóa tiếng Việt (Quick Add)
+
+Nhận diện và **xóa khỏi tiêu đề**:
+- Ngày: `hôm nay`, `nay`, `mai`/`ngày mai`, `mốt`/`ngày kia`, `thứ 2..thứ 7`, `chủ nhật`/`cn` (lần tới gần nhất), `dd/mm`, `dd/mm/yyyy`.
+- Giờ: `15h`, `15h30`, `15:30`, `3h chiều`, `9h sáng`, `8h tối` → `hasTime = true`. Có giờ mà không có ngày → hôm nay (nếu giờ đã qua → ngày mai).
+- Ô: `!q1..!q4`; cờ `!qt` (quan trọng), `!kc` (khẩn cấp).
+- Lặp: `hằng ngày`/`mỗi ngày`, `hằng tuần`/`mỗi tuần`, `hằng tháng`/`mỗi tháng`.
+- Không phân biệt hoa thường; chấp nhận cả gõ không dấu cho từ khóa ngày (`hom nay`, `ngay mai`).
+- Hiển thị “chip” xem trước kết quả tách ngay dưới ô nhập.
+
+### 7.4 Worker (`worker/`)
+
+- **Bí mật** (`wrangler secret put`): `ZALO_BOT_TOKEN`, `APP_SECRET`. Biến thường: `ALLOWED_ORIGIN` (URL Pages).
+- **D1** bảng `reminders(id PK, title, notify_at, quadrant, is_completed, deleted_at, updated_at, notified_at)`, bảng `settings(key PK, value)` lưu `chat_id`.
+- **API** (yêu cầu `Authorization: Bearer APP_SECRET`, CORS chỉ cho `ALLOWED_ORIGIN`):
+  - `PUT /api/reminders` — upsert theo lô `[{id, title, notifyAt|null, quadrant, isCompleted, deletedAt, updatedAt}]`. Bỏ qua bản ghi cũ hơn (`updatedAt` nhỏ hơn bản trên server). Nếu `notifyAt` thay đổi → đặt lại `notified_at = NULL`.
+  - `POST /api/link` — gọi `getUpdates`, lấy `chat_id` của tin mới nhất gửi tới bot, lưu vào `settings`, gửi tin xác nhận “Đã liên kết”.
+  - `POST /api/test` — gửi tin thử.
+  - `GET /api/status` — đã liên kết chưa, số lịch nhắc đang chờ.
+- **Cron `* * * * *`:** chọn bản ghi `notify_at <= now AND notified_at IS NULL AND is_completed = 0 AND deleted_at IS NULL AND notify_at > now - 24h`; gửi Zalo; đặt `notified_at = now` khi thành công (lỗi → để lần cron sau thử lại). Bản ghi quá 24h bị bỏ qua (đánh dấu `notified_at`) để không xả tin cũ.
+- **Nội dung tin:** `⏰ {title}` / `🕒 {HH:mm dd/MM}` / `{🔴 Q1 Làm ngay | 🔵 Q2 Lên lịch | 🟠 Q3 Ủy quyền | ⚪ Q4 Để sau}`.
+
+### 7.5 Đồng bộ phía app
+
+- Chỉ đẩy reminders (không đẩy lists, notes). Đẩy cả việc không có ngày? Không — chỉ việc có `dueDate`, hoặc việc từng có ngày nay bị xóa ngày/xóa/hoàn thành (để server hủy).
+- Kích hoạt: sau mỗi lần ghi, khi sự kiện `online`, khi app mở/hiện lại (`visibilitychange`). Thành công → set `syncedAt`.
+- Chưa cấu hình Worker/secret → app vẫn chạy bình thường, hiện banner nhắc vào Cài đặt.
+
+### 7.6 Giao diện (mobile-first, vùng ngón cái)
+
+- Khung chính `h-[100dvh]`, safe-area insets; dark mode `prefers-color-scheme`.
+- Bottom nav cố định: **Hôm nay | Ma trận | Danh sách**, nút nổi **`+`** mở Quick Add. Biểu tượng bánh răng ở header mở **Cài đặt** (URL Worker, APP_SECRET, nút “Liên kết Zalo”, “Gửi thử”, trạng thái).
+- Màn Ma trận: nửa trên lưới 2×2 thẻ màu kèm số việc chưa xong; chạm thẻ → danh sách bên dưới trượt (CSS transform) sang việc của ô đó; mỗi việc có nút đổi ô nhanh (4 chấm màu).
+- Danh sách: các List + smart list Lịch trình, Tất cả; tạo/sửa/xóa List.
+- Chi tiết/sửa việc: bottom sheet (tiêu đề, ghi chú, ngày, giờ, lặp, ô, List).
+
+### 7.7 Quyết định bổ sung (quyết định của builder, sau vòng review)
+
+- **Lặp khi hoàn thành trễ:** ngày kế tiếp tính từ `dueDate` cũ, cộng dồn từng chu kỳ cho tới khi **lớn hơn thời điểm hiện tại** (không tạo bản ghi ở quá khứ → không gửi bù, không bị bỏ qua). Bỏ đánh dấu hoàn thành một việc lặp → xóa (soft delete) bản kế tiếp do nó sinh ra nếu bản đó chưa bị sửa. Liên kết qua trường phụ `spawnedFromId?` trên reminders.
+- **Tháng thiếu ngày:** kẹp về ngày cuối tháng; các lần sau tính từ ngày đã kẹp (31/1 → 28/2 → 28/3). Không lưu thêm “ngày gốc”.
+- **Bộ tách từ an toàn:** chỉ khớp theo nguyên từ. Các từ ngắn dễ nhầm (`nay`, `mai`, `mốt`, `cn`) chỉ được nhận khi đứng **cuối câu** hoặc **ngay sau** `lúc`/`vào`/`ngày`/một mốc giờ (ví dụ “Họp 15h mai”). Các cụm rõ nghĩa (`hôm nay`, `ngày mai`, `thứ 6`, `15h`, `!q1`) khớp ở bất kỳ đâu. Mỗi chip xem trước **chạm để hủy** → từ đó được giữ lại trong tiêu đề.
+- **Thứ trong tuần:** nếu hôm nay đúng thứ đó → hôm nay (trừ khi có giờ đã qua → tuần sau). `dd/mm` đã qua trong năm nay → năm sau.
+- **Xóa List:** hỏi xác nhận kèm số việc; xóa mềm List và toàn bộ việc trong đó (đồng bộ xóa lên Worker để hủy nhắc). List "Cá nhân" mặc định không xóa được.
+
+## 8. Kiểm thử
+
+- Vitest unit test: bộ tách từ tiếng Việt, tính `dueDate` lặp kế tiếp, suy ra ô/tự động khẩn cấp, smart-list filter, logic chọn bản ghi cần gửi + upsert của Worker.
+- `npm run build` (PWA) và `wrangler deploy --dry-run` (Worker) phải thành công.
+
+## 9. Để lại cho builder
+
+Cấu trúc component, tên file, thư viện phụ nhỏ (ví dụ `date-fns`), icon/màu List mặc định, hiệu ứng chuyển động, icon PWA (tạo SVG/PNG đơn giản), README hướng dẫn deploy từng bước (Pages, D1, Worker, secret, liên kết Zalo).

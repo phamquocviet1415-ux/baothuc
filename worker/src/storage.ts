@@ -113,7 +113,13 @@ export async function upsertReminderBatch(
       const alertId = `${item.id}:${offset}`;
       const existingAlert = await store.getAlert(alertId);
 
-      if (existingAlert && existingAlert.status === 'sent' && existingAlert.notify_at === notifyAt) {
+      if (
+        existingAlert &&
+        existingAlert.notify_at === notifyAt &&
+        (existingAlert.status === 'sent' ||
+          existingAlert.status === 'sending' ||
+          existingAlert.status === 'failed')
+      ) {
         continue;
       }
 

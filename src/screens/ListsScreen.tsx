@@ -1,0 +1,418 @@
+import { useState } from 'react';
+import {
+  Calendar,
+  CalendarDays,
+  FolderKanban,
+  Layers,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { filterToday, groupScheduledByDate } from '../lib/domain';
+import type { Quadrant, Reminder, TaskList } from '../types/models';
+import { ReminderItem } from '../components/ReminderItem';
+
+export interface ListsScreenProps {
+  reminders: Reminder[];
+  lists: TaskList[];
+  onToggleComplete: (id: string) => void;
+  onMoveQuadrant: (id: string, target: Quadrant) => void;
+  onSelectReminder: (reminder: Reminder) => void;
+  onCreateList: (input: { title: string; colorHex: string; iconName: string }) => Promise<void>;
+  onDeleteList: (listId: string) => Promise<void>;
+  onQuickAddInList: (listId?: string) => void;
+}
+
+type ActiveView =
+  | { kind: 'smart'; key: 'today' | 'scheduled' | 'all' }
+  | { kind: 'list'; listId: string };
+
+const LIST_COLORS = [
+  '#0d9488',
+  '#2563eb',
+  '#7c3aed',
+  '#db2777',
+  '#ea580c',
+  '#16a34a',
+  '#475569',
+];
+
+function formatDateHeading(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-');
+  return `Ngày ${d}/${m}/${y}`;
+}
+
+export function ListsScreen({
+  reminders,
+  lists,
+  onToggleComplete,
+  onMoveQuadrant,
+  onSelectReminder,
+  onCreateList,
+  onDeleteList,
+  onQuickAddInList,
+}: ListsScreenProps) {
+  const [activeView, setActiveView] = useState<ActiveView>({
+    kind: 'smart',
+    key: 'scheduled',
+  });
+  const [showNewListForm, setShowNewListForm] = useState(false);
+  const [newListTitle, setNewListTitle] = useState('');
+  const [newListColor, setNewListColor] = useState(LIST_COLORS[0]);
+  const [confirmDeleteList, setConfirmDeleteList] = useState<TaskList | null>(null);
+
+  const activeReminders = reminders.filter((r) => !r.deletedAt && !r.isCompleted);
+  const todayItems = filterToday(reminders);
+  const scheduledGroups = groupScheduledByDate(reminders);
+  const scheduledCount = scheduledGroups.reduce((acc, g) => acc + g.items.length, 0);
+
+  const countByListId = new Map<string, number>();
+  for (const r of activeReminders) {
+    countByListId.set(r.listId, (countByListId.get(r.listId) ?? 0) + 1);
+  }
+
+  async function handleCreateList(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = newListTitle.trim();
+    if (!trimmed) return;
+    await onCreateList({
+      title: trimmed,
+      colorHex: newListColor,
+      iconName: 'Folder',
+    });
+    setNewListTitle('');
+    setShowNewListForm(false);
+  }
+
+  async function handleConfirmDelete() {
+    if (!confirmDeleteList) return;
+    const targetId = confirmDeleteList.id;
+    await onDeleteList(targetId);
+    setConfirmDeleteList(null);
+    if (activeView.kind === 'list' && activeView.listId === targetId) {
+      setActiveView({ kind: 'smart', key: 'all' });
+    }
+  }
+
+  const selectedList =
+    activeView.kind === 'list'
+      ? lists.find((l) => l.id === activeView.listId)
+      : undefined;
+
+  return (
+    <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5 max-w-lg mx-auto w-full">
+      {/* Smart Lists Grid */}
+      <div className="grid grid-cols-3 gap-2.5">
+        <button
+          type="button"
+          onClick={() => setActiveView({ kind: 'smart', key: 'today' })}
+          className={`min-h-[76px] p-3 rounded-2xl border text-left flex flex-col justify-between transition ${
+            activeView.kind === 'smart' && activeView.key === 'today'
+              ? 'bg-teal-500/15 border-teal-600 text-teal-800 dark:text-teal-200 ring-2 ring-teal-500/30'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <Calendar className="w-5 h-5 text-teal-600" />
+            <span className="text-base font-bold">{todayItems.length}</span>
+          </div>
+          <span className="text-xs font-semibold mt-1">Hôm nay</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveView({ kind: 'smart', key: 'scheduled' })}
+          className={`min-h-[76px] p-3 rounded-2xl border text-left flex flex-col justify-between transition ${
+            activeView.kind === 'smart' && activeView.key === 'scheduled'
+              ? 'bg-blue-500/15 border-blue-600 text-blue-800 dark:text-blue-200 ring-2 ring-blue-500/30'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <CalendarDays className="w-5 h-5 text-blue-600" />
+            <span className="text-base font-bold">{scheduledCount}</span>
+          </div>
+          <span className="text-xs font-semibold mt-1">Lịch trình</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveView({ kind: 'smart', key: 'all' })}
+          className={`min-h-[76px] p-3 rounded-2xl border text-left flex flex-col justify-between transition ${
+            activeView.kind === 'smart' && activeView.key === 'all'
+              ? 'bg-indigo-500/15 border-indigo-600 text-indigo-800 dark:text-indigo-200 ring-2 ring-indigo-500/30'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <Layers className="w-5 h-5 text-indigo-600" />
+            <span className="text-base font-bold">{activeReminders.length}</span>
+          </div>
+          <span className="text-xs font-semibold mt-1">Tất cả</span>
+        </button>
+      </div>
+
+      {/* User Lists Section */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Danh sách của tôi
+          </h2>
+          <button
+            type="button"
+            onClick={() => setShowNewListForm((v) => !v)}
+            className="min-h-[44px] px-3 py-1.5 rounded-xl bg-teal-500/10 text-teal-700 dark:text-teal-300 text-xs font-semibold inline-flex items-center gap-1"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tạo danh sách</span>
+          </button>
+        </div>
+
+        {showNewListForm && (
+          <form
+            onSubmit={handleCreateList}
+            className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold">Danh sách mới</span>
+              <button
+                type="button"
+                onClick={() => setShowNewListForm(false)}
+                aria-label="Đóng khung tạo danh sách"
+                className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-slate-400"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              value={newListTitle}
+              onChange={(e) => setNewListTitle(e.target.value)}
+              placeholder="Tên danh sách (vd: Công việc, Mua sắm...)"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+              autoFocus
+            />
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {LIST_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => setNewListColor(hex)}
+                    aria-label={`Chọn màu ${hex}`}
+                    className={`w-8 h-8 rounded-full inline-flex items-center justify-center ${
+                      newListColor === hex ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white' : ''
+                    }`}
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </div>
+              <button
+                type="submit"
+                className="min-h-[44px] px-4 rounded-xl bg-teal-600 text-white text-xs font-semibold"
+              >
+                Lưu
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          {lists.map((list) => {
+            const isSelected =
+              activeView.kind === 'list' && activeView.listId === list.id;
+            const count = countByListId.get(list.id) ?? 0;
+            const isProtected = list.isDefault || list.title === 'Cá nhân';
+
+            return (
+              <div
+                key={list.id}
+                className={`inline-flex items-center rounded-xl border transition ${
+                  isSelected
+                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 border-transparent'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setActiveView({ kind: 'list', listId: list.id })}
+                  className="min-h-[44px] px-3 py-1.5 inline-flex items-center gap-2 text-xs font-semibold"
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full"
+                    style={{ backgroundColor: list.colorHex }}
+                  />
+                  <span>{list.title}</span>
+                  <span className="opacity-70">({count})</span>
+                </button>
+
+                {!isProtected && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteList(list)}
+                    aria-label={`Xóa danh sách ${list.title}`}
+                    className="h-11 w-9 inline-flex items-center justify-center text-red-500 hover:bg-red-500/10 rounded-r-xl"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Delete confirmation box */}
+      {confirmDeleteList && (
+        <div className="p-4 rounded-2xl border border-red-500/40 bg-red-500/10 space-y-2.5">
+          <p className="text-xs font-semibold text-red-800 dark:text-red-200">
+            Xác nhận xóa danh sách &ldquo;{confirmDeleteList.title}&rdquo;?
+          </p>
+          <p className="text-xs text-red-700 dark:text-red-300">
+            Toàn bộ{' '}
+            <strong>
+              {
+                reminders.filter(
+                  (r) => !r.deletedAt && r.listId === confirmDeleteList.id
+                ).length
+              }{' '}
+              lời nhắc
+            </strong>{' '}
+            trong danh sách này cũng sẽ bị xóa và hủy lịch nhắc Zalo.
+          </p>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteList(null)}
+              className="min-h-[44px] px-3 rounded-xl bg-white dark:bg-slate-800 text-xs font-semibold"
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmDelete}
+              className="min-h-[44px] px-3.5 rounded-xl bg-red-600 text-white text-xs font-semibold"
+            >
+              Xóa danh sách
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Active View Tasks */}
+      <div className="space-y-3 pt-1">
+        {activeView.kind === 'smart' && activeView.key === 'today' && (
+          <div className="space-y-2">
+            <h3 className="text-sm font-bold">Hôm nay & Quá hạn ({todayItems.length})</h3>
+            {todayItems.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4">Không có lời nhắc nào hôm nay.</p>
+            ) : (
+              todayItems.map((r) => (
+                <ReminderItem
+                  key={r.id}
+                  reminder={r}
+                  onToggleComplete={onToggleComplete}
+                  onMoveQuadrant={onMoveQuadrant}
+                  onSelect={onSelectReminder}
+                />
+              ))
+            )}
+          </div>
+        )}
+
+        {activeView.kind === 'smart' && activeView.key === 'scheduled' && (
+          <div className="space-y-4">
+            <h3 className="text-sm font-bold">Lịch trình theo ngày ({scheduledCount})</h3>
+            {scheduledGroups.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4">Chưa có lời nhắc nào đặt ngày hẹn.</p>
+            ) : (
+              scheduledGroups.map((group) => (
+                <div key={group.dateKey} className="space-y-2">
+                  <div className="text-xs font-bold text-teal-700 dark:text-teal-400">
+                    {formatDateHeading(group.dateKey)}
+                  </div>
+                  {group.items.map((r) => (
+                    <ReminderItem
+                      key={r.id}
+                      reminder={r}
+                      onToggleComplete={onToggleComplete}
+                      onMoveQuadrant={onMoveQuadrant}
+                      onSelect={onSelectReminder}
+                    />
+                  ))}
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {activeView.kind === 'smart' && activeView.key === 'all' && (
+          <div className="space-y-4">
+            <h3 className="text-sm font-bold">Tất cả lời nhắc chưa xong ({activeReminders.length})</h3>
+            {lists.map((list) => {
+              const items = activeReminders.filter((r) => r.listId === list.id);
+              if (items.length === 0) return null;
+              return (
+                <div key={list.id} className="space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full"
+                      style={{ backgroundColor: list.colorHex }}
+                    />
+                    <span>
+                      {list.title} ({items.length})
+                    </span>
+                  </div>
+                  {items.map((r) => (
+                    <ReminderItem
+                      key={r.id}
+                      reminder={r}
+                      onToggleComplete={onToggleComplete}
+                      onMoveQuadrant={onMoveQuadrant}
+                      onSelect={onSelectReminder}
+                    />
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {activeView.kind === 'list' && selectedList && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FolderKanban
+                  className="w-4 h-4"
+                  style={{ color: selectedList.colorHex }}
+                />
+                <h3 className="text-sm font-bold">{selectedList.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => onQuickAddInList(selectedList.id)}
+                className="min-h-[44px] px-3 py-1.5 rounded-xl bg-teal-500/10 text-teal-700 dark:text-teal-300 text-xs font-semibold inline-flex items-center gap-1"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Thêm việc</span>
+              </button>
+            </div>
+
+            {reminders
+              .filter((r) => !r.deletedAt && r.listId === selectedList.id)
+              .sort((a, b) => Number(a.isCompleted) - Number(b.isCompleted))
+              .map((r) => (
+                <ReminderItem
+                  key={r.id}
+                  reminder={r}
+                  onToggleComplete={onToggleComplete}
+                  onMoveQuadrant={onMoveQuadrant}
+                  onSelect={onSelectReminder}
+                />
+              ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -51,7 +51,8 @@ describe('worker alert generation & upsert rules', () => {
     }], '2026-11-29T08:05:00.000Z');
     expect((await store.getReminder('r1'))?.title).toBe('Bản mới');
 
-    // Same dueAt update preserves 'sent'
+    // Same dueAt update preserves 'sent', 'sending', and 'failed'
+    await store.markAlertStatus('r1:30', 'failed', '2026-11-29T09:30:00.000Z');
     await upsertReminderBatch(store, [{
       id: 'r1',
       title: 'Đổi tên',
@@ -62,9 +63,24 @@ describe('worker alert generation & upsert rules', () => {
       deletedAt: null,
       updatedAt: '2026-11-29T08:10:00.000Z',
     }], '2026-11-29T08:10:00.000Z');
-    const alerts = await store.listAlertsForReminder('r1');
+    let alerts = await store.listAlertsForReminder('r1');
     expect(alerts.find((a) => a.offset_min === 0)?.status).toBe('sent');
     expect(alerts.find((a) => a.offset_min === 30)?.status).toBe('pending');
+
+    await store.markAlertStatus('r1:30', 'failed', '2026-11-29T09:30:00.000Z');
+    await upsertReminderBatch(store, [{
+      id: 'r1',
+      title: 'Đổi tên lần 2',
+      dueAt: '2026-11-29T10:00:00.000Z',
+      alertOffsets: [0, 30],
+      quadrant: 'Q2',
+      isCompleted: false,
+      deletedAt: null,
+      updatedAt: '2026-11-29T08:15:00.000Z',
+    }], '2026-11-29T08:15:00.000Z');
+    alerts = await store.listAlertsForReminder('r1');
+    expect(alerts.find((a) => a.offset_min === 0)?.status).toBe('sent');
+    expect(alerts.find((a) => a.offset_min === 30)?.status).toBe('failed');
   });
 
   it('recomputes alerts when dueAt changes, removes dropped offsets, and skips pending alerts on completion/deletion', async () => {

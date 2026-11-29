@@ -1,0 +1,277 @@
+import { db, getSetting, setSetting } from '../db/db';
+import { computeDueAtIso, getQuadrant } from './domain';
+import type { Quadrant, Reminder } from '../types/models';
+
+export interface SyncPayloadItem {
+  id: string;
+  title: string;
+  dueAt: string | null;
+  alertOffsets: number[];
+  quadrant: Quadrant;
+  isCompleted: boolean;
+  deletedAt: string | null;
+  updatedAt: string;
+}
+
+export interface WorkerStatus {
+  ok: boolean;
+  reachable: boolean;
+  authOk: boolean;
+  bot?: { ok: boolean; accountName?: string; error?: string };
+  webhook?: { ok: boolean; url?: string; matchesWorker?: boolean };
+  linked?: { ok: boolean; chatId?: string; displayName?: string; linkedAt?: string };
+  pending?: number;
+  failedCount?: number;
+  failedAlerts?: Array<{ id: string; title: string; lastError: string; notifyAt: string }>;
+  next?: { title: string; notifyAt: string; offsetMin: number } | null;
+  lastSend?: { at?: string; ok?: boolean; error?: string };
+  lastCronAt?: string;
+  morningSummary?: boolean;
+}
+
+interface WorkerConfig {
+  baseUrl: string;
+  appSecret: string;
+}
+
+const CACHED_STATUS_KEY = 'cachedWorkerStatus';
+const MISSING_CONFIG_ERROR = 'Chưa cấu hình URL Worker hoặc APP_SECRET';
+
+async function getWorkerConfig(): Promise<WorkerConfig | null> {
+  const [rawUrl, rawSecret] = await Promise.all([
+    getSetting('apiBaseUrl'),
+    getSetting('appSecret'),
+  ]);
+  const baseUrl = rawUrl?.trim().replace(/\/+$/, '') ?? '';
+  if (!baseUrl || !rawSecret?.trim()) {
+    return null;
+  }
+  return { baseUrl, appSecret: rawSecret };
+}
+
+function authHeaders(appSecret: string, hasJsonBody: boolean): Record<string, string> {
+  return hasJsonBody
+    ? {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${appSecret}`,
+      }
+    : {
+        Authorization: `Bearer ${appSecret}`,
+      };
+}
+
+/**
+ * Selects reminders that have not been synced since their last change and either
+ * carry a dueDate or were previously synced (so cancellations/deletions propagate).
+ */
+export function collectUnsyncedPayloads(reminders: Reminder[]): SyncPayloadItem[] {
+  return reminders
+    .filter(
+      (r) =>
+        (!r.syncedAt || r.updatedAt > r.syncedAt) &&
+        (Boolean(r.dueDate) || Boolean(r.syncedAt))
+    )
+    .map((r) => ({
+      id: r.id,
+      title: r.title,
+      dueAt: r.dueDate ? computeDueAtIso(r.dueDate, r.hasTime) : null,
+      alertOffsets: [...(r.alertOffsets ?? [0])],
+      quadrant: getQuadrant(r),
+      isCompleted: r.isCompleted,
+      deletedAt: r.deletedAt ?? null,
+      updatedAt: r.updatedAt,
+    }));
+}
+
+/** Pushes unsynced scheduled/previously-synced reminders to the Worker API. */
+export async function syncPendingReminders(
+  fetchImpl: typeof fetch = fetch
+): Promise<{ synced: number; skipped: boolean }> {
+  const config = await getWorkerConfig();
+  if (!config) {
+    return { synced: 0, skipped: true };
+  }
+
+  const allReminders = await db.reminders.toArray();
+  const items = collectUnsyncedPayloads(allReminders);
+  if (items.length === 0) {
+    return { synced: 0, skipped: false };
+  }
+
+  let res: Response;
+  try {
+    res = await fetchImpl(`${config.baseUrl}/api/reminders`, {
+      method: 'PUT',
+      headers: authHeaders(config.appSecret, true),
+      body: JSON.stringify({ items }),
+    });
+  } catch {
+    return { synced: 0, skipped: false };
+  }
+
+  if (!res.ok) {
+    return { synced: 0, skipped: false };
+  }
+
+  await db.transaction('rw', db.reminders, async () => {
+    const currentRows = await db.reminders.bulkGet(items.map((item) => item.id));
+    const toUpdate: Reminder[] = [];
+
+    for (let i = 0; i < items.length; i += 1) {
+      const current = currentRows[i];
+      const pushed = items[i];
+      // Only mark synced if no newer local edit happened while the request was in flight.
+      if (current && current.updatedAt === pushed.updatedAt) {
+        toUpdate.push({ ...current, syncedAt: pushed.updatedAt });
+      }
+    }
+
+    if (toUpdate.length > 0) {
+      await db.reminders.bulkPut(toUpdate);
+    }
+  });
+
+  return { synced: items.length, skipped: false };
+}
+
+/** Fetches current Worker + Zalo Bot diagnostics, caching successful responses offline. */
+export async function fetchWorkerStatus(
+  fetchImpl: typeof fetch = fetch
+): Promise<WorkerStatus> {
+  const config = await getWorkerConfig();
+  if (!config) {
+    return { ok: false, reachable: false, authOk: false };
+  }
+
+  let res: Response;
+  try {
+    res = await fetchImpl(`${config.baseUrl}/api/status`, {
+      headers: authHeaders(config.appSecret, false),
+    });
+  } catch {
+    const cached = await getSetting(CACHED_STATUS_KEY);
+    if (cached) {
+      try {
+        const parsed = JSON.parse(cached) as WorkerStatus;
+        return { ...parsed, ok: false, reachable: false };
+      } catch {
+        // Ignore malformed cache and return default offline status.
+      }
+    }
+    return { ok: false, reachable: false, authOk: false };
+  }
+
+  if (res.status === 401 || res.status === 403 || !res.ok) {
+    return { ok: false, reachable: true, authOk: false };
+  }
+
+  const data = (await res.json()) as Partial<WorkerStatus>;
+  const status: WorkerStatus = {
+    ok: true,
+    ...data,
+    reachable: true,
+    authOk: true,
+  };
+  await setSetting(CACHED_STATUS_KEY, JSON.stringify(status));
+  return status;
+}
+
+async function callWorkerJson<T extends { ok: boolean; error?: string }>(
+  path: string,
+  method: 'POST' | 'PUT',
+  fetchImpl: typeof fetch,
+  body?: unknown
+): Promise<T> {
+  const config = await getWorkerConfig();
+  if (!config) {
+    return { ok: false, error: MISSING_CONFIG_ERROR } as T;
+  }
+
+  const hasBody = body !== undefined;
+  let res: Response;
+  try {
+    res = await fetchImpl(`${config.baseUrl}${path}`, {
+      method,
+      headers: authHeaders(config.appSecret, hasBody),
+      ...(hasBody ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Lỗi kết nối Worker',
+    } as T;
+  }
+
+  let data: Record<string, unknown> | null = null;
+  try {
+    data = (await res.json()) as Record<string, unknown>;
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok) {
+    const errorMessage =
+      typeof data?.error === 'string' && data.error ? data.error : `HTTP ${res.status}`;
+    return {
+      ...(data ?? {}),
+      ok: false,
+      error: errorMessage,
+    } as T;
+  }
+
+  return {
+    ok: true,
+    ...(data ?? {}),
+  } as T;
+}
+
+/** Triggers webhook registration/verification on the Worker (`POST /api/setup`). */
+export function callSetupWebhook(fetchImpl: typeof fetch = fetch): Promise<{
+  ok: boolean;
+  verification?: { ok: boolean; url?: string; outcome?: string; hint?: string };
+  error?: string;
+}> {
+  return callWorkerJson('/api/setup', 'POST', fetchImpl);
+}
+
+/** Sends an immediate Zalo test message via the Worker (`POST /api/test`). */
+export function callSendTest(
+  text?: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<{
+  ok: boolean;
+  sentAt?: string;
+  zaloResponse?: unknown;
+  error?: string;
+}> {
+  return callWorkerJson('/api/test', 'POST', fetchImpl, { text });
+}
+
+/** Schedules a 1-minute end-to-end cron test reminder (`POST /api/test-scheduled`). */
+export function callTestScheduled(fetchImpl: typeof fetch = fetch): Promise<{
+  ok: boolean;
+  dueAt?: string;
+  error?: string;
+}> {
+  return callWorkerJson('/api/test-scheduled', 'POST', fetchImpl);
+}
+
+/** Unlinks the currently paired Zalo chat on the Worker (`POST /api/unlink`). */
+export function callUnlink(fetchImpl: typeof fetch = fetch): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  return callWorkerJson('/api/unlink', 'POST', fetchImpl);
+}
+
+/** Updates remote Worker settings such as morning summary toggle (`PUT /api/settings`). */
+export function callUpdateRemoteSettings(
+  patch: { morningSummary: boolean },
+  fetchImpl: typeof fetch = fetch
+): Promise<{
+  ok: boolean;
+  morningSummary?: boolean;
+  error?: string;
+}> {
+  return callWorkerJson('/api/settings', 'PUT', fetchImpl, patch);
+}

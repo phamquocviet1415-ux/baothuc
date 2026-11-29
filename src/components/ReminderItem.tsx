@@ -227,7 +227,7 @@ export function ReminderItem({
                 }}
                 aria-label={dot.label}
                 aria-pressed={isCurrent}
-                className="h-11 w-7 inline-flex items-center justify-center rounded-lg active:scale-90 transition"
+                className="h-11 w-11 inline-flex items-center justify-center rounded-lg active:scale-90 transition"
               >
                 <span
                   className={`w-3.5 h-3.5 rounded-full transition-transform ${

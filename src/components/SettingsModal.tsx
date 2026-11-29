@@ -114,9 +114,15 @@ export function SettingsModal({
     setIsSaving(true);
     setWebhookFeedback(null);
     try {
-      await setSetting('apiBaseUrl', apiBaseUrl.trim().replace(/\/+$/, ''));
-      await setSetting('appSecret', appSecret.trim());
+      const cleanUrl = apiBaseUrl.trim().replace(/\/+$/, '');
+      const cleanSecret = appSecret.trim();
+      await setSetting('apiBaseUrl', cleanUrl);
+      await setSetting('appSecret', cleanSecret);
       onConfigSaved();
+      if (!cleanUrl || !cleanSecret) {
+        onStatusChange({ ok: false, reachable: false, authOk: false });
+        return;
+      }
       await syncPendingReminders();
       let latest = await fetchWorkerStatus();
       if (latest.reachable && latest.authOk && latest.webhook?.matchesWorker === false) {
@@ -384,7 +390,7 @@ export function SettingsModal({
                   type="button"
                   onClick={handleManualSetupWebhook}
                   disabled={isSettingUpWebhook}
-                  className="min-h-[36px] px-2.5 py-1 shrink-0 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                  className="min-h-[44px] px-3 py-1.5 shrink-0 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 text-[11px] font-semibold inline-flex items-center gap-1"
                 >
                   <Webhook className="w-3.5 h-3.5" />
                   <span>Cài lại webhook</span>
@@ -424,7 +430,7 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={handleUnlink}
-                  className="min-h-[36px] px-2.5 py-1 shrink-0 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-[11px] font-semibold inline-flex items-center gap-1"
+                  className="min-h-[44px] px-3 py-1.5 shrink-0 rounded-xl bg-red-500/10 text-red-600 dark:text-red-400 text-[11px] font-semibold inline-flex items-center gap-1"
                 >
                   <Unlink className="w-3.5 h-3.5" />
                   <span>Hủy liên kết</span>
@@ -491,13 +497,15 @@ export function SettingsModal({
                     </span>
                   )}
                 </p>
-                <div>
-                  • Mốc lỗi: <strong>{status?.failedCount ?? 0}</strong>
+                <div className="flex items-center gap-2">
+                  <span>
+                    • Mốc lỗi: <strong>{status?.failedCount ?? 0}</strong>
+                  </span>
                   {(status?.failedCount ?? 0) > 0 && (
                     <button
                       type="button"
                       onClick={() => setShowFailedDetails((v) => !v)}
-                      className="ml-2 underline text-red-600 dark:text-red-400 font-semibold"
+                      className="min-h-[44px] px-2.5 rounded-xl underline text-red-600 dark:text-red-400 font-semibold inline-flex items-center"
                     >
                       {showFailedDetails ? 'Ẩn chi tiết' : 'Xem chi tiết lỗi'}
                     </button>

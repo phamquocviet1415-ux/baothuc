@@ -20,7 +20,7 @@ const ALERT_OPTIONS: Array<{ offset: AlertOffset; label: string }> = [
   { offset: 0, label: 'Đúng giờ' },
 ];
 
-function buildVnDayIso(daysFromToday: number): string {
+function buildVnDayIso(daysFromToday: number, timeSourceIso?: string): string {
   const now = new Date();
   const todayKey = toVnDateKey(now.toISOString());
   const [y, m, d] = todayKey.split('-').map(Number);
@@ -28,7 +28,22 @@ function buildVnDayIso(daysFromToday: number): string {
   const yyyy = target.getUTCFullYear();
   const mm = String(target.getUTCMonth() + 1).padStart(2, '0');
   const dd = String(target.getUTCDate()).padStart(2, '0');
-  return new Date(`${yyyy}-${mm}-${dd}T00:00:00+07:00`).toISOString();
+
+  let clock = '00:00';
+  if (timeSourceIso) {
+    const formatter = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const formatted = formatter.format(new Date(timeSourceIso));
+    if (/^\d{2}:\d{2}$/.test(formatted)) {
+      clock = formatted;
+    }
+  }
+
+  return new Date(`${yyyy}-${mm}-${dd}T${clock}:00+07:00`).toISOString();
 }
 
 export function QuickAddSheet({
@@ -48,25 +63,27 @@ export function QuickAddSheet({
   const [selectedListId, setSelectedListId] = useState<string>('');
   const [alertOffsets, setAlertOffsets] = useState<AlertOffset[]>([0]);
 
+  // Reset form state ONLY when sheet opens (not when lists live-query updates)
   useEffect(() => {
-    if (isOpen) {
-      setText('');
-      setIgnoredChipIds(new Set());
-      setQuickDateChoice(defaultToday ? 'today' : null);
-      if (defaultQuadrant) {
-        const flags = quadrantFlags(defaultQuadrant);
-        setManualImportant(flags.isImportant);
-        setManualUrgent(flags.isUrgent);
-      } else {
-        setManualImportant(null);
-        setManualUrgent(null);
-      }
-      const fallbackList =
-        defaultListId ?? lists.find((l) => l.isDefault)?.id ?? lists[0]?.id ?? '';
+    if (!isOpen) return;
+    setText('');
+    setIgnoredChipIds(new Set());
+    setQuickDateChoice(defaultToday ? 'today' : null);
+    setManualImportant(null);
+    setManualUrgent(null);
+    setSelectedListId(defaultListId ?? '');
+    setAlertOffsets([0]);
+  }, [isOpen, defaultListId, defaultQuadrant, defaultToday]);
+
+  // Populate fallback default listId once lists load if none was chosen yet
+  useEffect(() => {
+    if (!isOpen || selectedListId) return;
+    const fallbackList =
+      defaultListId ?? lists.find((l) => l.isDefault)?.id ?? lists[0]?.id ?? '';
+    if (fallbackList) {
       setSelectedListId(fallbackList);
-      setAlertOffsets([0]);
     }
-  }, [isOpen, defaultListId, defaultQuadrant, defaultToday, lists]);
+  }, [isOpen, selectedListId, defaultListId, lists]);
 
   const parsed = useMemo(
     () => parseVietnameseQuickAdd(text, new Date(), ignoredChipIds),
@@ -75,21 +92,35 @@ export function QuickAddSheet({
 
   if (!isOpen) return null;
 
-  const effectiveDueDate =
-    parsed.dueDate ??
-    (quickDateChoice === 'today'
-      ? buildVnDayIso(0)
-      : quickDateChoice === 'tomorrow'
-        ? buildVnDayIso(1)
-        : undefined);
+  const hasExplicitDateChip = parsed.chips.some((c) => c.kind === 'date');
+
+  // If the user explicitly clicked [Hôm nay] or [Ngày mai], apply that day (preserving any parsed clock time);
+  // otherwise use the parser's dueDate (or if an explicit date chip exists and quickDateChoice wasn't clicked after, use parsed.dueDate).
+  let effectiveDueDate: string | undefined;
+  if (quickDateChoice !== null && !hasExplicitDateChip) {
+    effectiveDueDate = buildVnDayIso(
+      quickDateChoice === 'today' ? 0 : 1,
+      parsed.hasTime ? parsed.dueDate : undefined
+    );
+  } else if (parsed.dueDate) {
+    effectiveDueDate = parsed.dueDate;
+  } else if (quickDateChoice !== null) {
+    effectiveDueDate = buildVnDayIso(quickDateChoice === 'today' ? 0 : 1);
+  }
 
   const effectiveHasTime = parsed.hasTime;
+  const defaultQuadFlags = defaultQuadrant ? quadrantFlags(defaultQuadrant) : undefined;
+
   const effectiveImportant =
-    manualImportant !== null ? manualImportant : (parsed.isImportant ?? false);
+    manualImportant !== null
+      ? manualImportant
+      : (parsed.isImportant ?? defaultQuadFlags?.isImportant ?? false);
+
   const effectiveUrgent =
     manualUrgent !== null
       ? manualUrgent
       : (parsed.isUrgent ??
+        defaultQuadFlags?.isUrgent ??
         (effectiveDueDate ? shouldAutoUrgent(effectiveDueDate) : false));
 
   function toggleChipIgnore(chipId: string) {
@@ -102,6 +133,21 @@ export function QuickAddSheet({
       }
       return next;
     });
+  }
+
+  function handleQuickDatePill(choice: 'today' | 'tomorrow') {
+    // If there is an active parsed date chip, ignore it so the manual pill takes effect cleanly
+    const dateChips = parsed.chips.filter((c) => c.kind === 'date');
+    if (dateChips.length > 0) {
+      setIgnoredChipIds((prev) => {
+        const next = new Set(prev);
+        for (const dc of dateChips) next.add(dc.id);
+        return next;
+      });
+      setQuickDateChoice(choice);
+      return;
+    }
+    setQuickDateChoice((c) => (c === choice ? null : choice));
   }
 
   function toggleAlertOffset(offset: AlertOffset) {
@@ -161,8 +207,11 @@ export function QuickAddSheet({
             type="text"
             value={text}
             onChange={(e) => {
-              setText(e.target.value);
-              setIgnoredChipIds(new Set());
+              const nextVal = e.target.value;
+              setText(nextVal);
+              if (!nextVal.trim()) {
+                setIgnoredChipIds(new Set());
+              }
             }}
             placeholder="VD: Họp nhóm 15h mai !q1 hằng tuần..."
             autoFocus
@@ -189,7 +238,7 @@ export function QuickAddSheet({
                   type="button"
                   onClick={() => toggleChipIgnore(chip.id)}
                   aria-label={`Hủy tách từ khóa ${chip.label} (${chip.rawToken})`}
-                  className="min-h-[36px] px-2.5 py-1 rounded-xl bg-teal-500/15 border border-teal-500/30 text-teal-800 dark:text-teal-200 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-red-500/15 hover:border-red-500/30 hover:text-red-700 dark:hover:text-red-300 transition"
+                  className="min-h-[44px] px-3 py-1.5 rounded-xl bg-teal-500/15 border border-teal-500/30 text-teal-800 dark:text-teal-200 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-red-500/15 hover:border-red-500/30 hover:text-red-700 dark:hover:text-red-300 transition"
                 >
                   <span>{chip.label}</span>
                   <span className="text-[10px] opacity-70">({chip.rawToken}) ✕</span>
@@ -197,7 +246,11 @@ export function QuickAddSheet({
               ))}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Tiêu đề sẽ lưu: <strong className="text-slate-800 dark:text-slate-200">{parsed.cleanTitle || text}</strong> (chạm chip để giữ lại từ gốc)
+              Tiêu đề sẽ lưu:{' '}
+              <strong className="text-slate-800 dark:text-slate-200">
+                {parsed.cleanTitle || text}
+              </strong>{' '}
+              (chạm chip để giữ lại từ gốc)
             </p>
           </div>
         )}
@@ -206,12 +259,10 @@ export function QuickAddSheet({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() =>
-              setQuickDateChoice((c) => (c === 'today' ? null : 'today'))
-            }
-            aria-pressed={quickDateChoice === 'today'}
+            onClick={() => handleQuickDatePill('today')}
+            aria-pressed={quickDateChoice === 'today' && !hasExplicitDateChip}
             className={`min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border transition ${
-              quickDateChoice === 'today'
+              quickDateChoice === 'today' && !hasExplicitDateChip
                 ? 'bg-teal-600 text-white border-teal-600'
                 : 'bg-slate-100 dark:bg-slate-800 border-transparent text-slate-700 dark:text-slate-300'
             }`}
@@ -222,12 +273,10 @@ export function QuickAddSheet({
 
           <button
             type="button"
-            onClick={() =>
-              setQuickDateChoice((c) => (c === 'tomorrow' ? null : 'tomorrow'))
-            }
-            aria-pressed={quickDateChoice === 'tomorrow'}
+            onClick={() => handleQuickDatePill('tomorrow')}
+            aria-pressed={quickDateChoice === 'tomorrow' && !hasExplicitDateChip}
             className={`min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border transition ${
-              quickDateChoice === 'tomorrow'
+              quickDateChoice === 'tomorrow' && !hasExplicitDateChip
                 ? 'bg-blue-600 text-white border-blue-600'
                 : 'bg-slate-100 dark:bg-slate-800 border-transparent text-slate-700 dark:text-slate-300'
             }`}

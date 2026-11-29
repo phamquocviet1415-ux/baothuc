@@ -10,6 +10,7 @@ import {
   softDeleteList,
   softDeleteReminder,
   toggleCompleteReminder,
+  updateList,
   updateReminder,
 } from './db/db';
 import { filterToday } from './lib/domain';
@@ -166,6 +167,10 @@ export default function App() {
     await createList(input);
   }
 
+  async function handleUpdateList(id: string, patch: Partial<{ title: string; colorHex: string }>) {
+    await updateList(id, patch);
+  }
+
   async function handleDeleteList(listId: string) {
     await softDeleteList(listId);
     await triggerBackgroundSync();
@@ -219,6 +224,7 @@ export default function App() {
           onMoveQuadrant={handleMoveQuadrant}
           onSelectReminder={(r) => setSelectedReminder(r)}
           onCreateList={handleCreateList}
+          onUpdateList={handleUpdateList}
           onDeleteList={handleDeleteList}
           onQuickAddInList={(listId) =>
             setQuickAddState({ isOpen: true, defaultListId: listId })
@@ -255,7 +261,13 @@ export default function App() {
         isOpen={isSettingsOpen}
         status={workerStatus}
         onStatusChange={setWorkerStatus}
-        onConfigSaved={refreshConfigAndStatus}
+        onConfigSaved={async () => {
+          const [url, secret] = await Promise.all([
+            getSetting('apiBaseUrl'),
+            getSetting('appSecret'),
+          ]);
+          setIsConfigured(Boolean(url?.trim() && secret?.trim()));
+        }}
         onClose={() => setIsSettingsOpen(false)}
       />
     </div>

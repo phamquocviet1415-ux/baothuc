@@ -4,6 +4,7 @@ import {
   CalendarDays,
   FolderKanban,
   Layers,
+  Pencil,
   Plus,
   Trash2,
   X,
@@ -19,6 +20,7 @@ export interface ListsScreenProps {
   onMoveQuadrant: (id: string, target: Quadrant) => void;
   onSelectReminder: (reminder: Reminder) => void;
   onCreateList: (input: { title: string; colorHex: string; iconName: string }) => Promise<void>;
+  onUpdateList: (id: string, patch: Partial<TaskList>) => Promise<void>;
   onDeleteList: (listId: string) => Promise<void>;
   onQuickAddInList: (listId?: string) => void;
 }
@@ -49,6 +51,7 @@ export function ListsScreen({
   onMoveQuadrant,
   onSelectReminder,
   onCreateList,
+  onUpdateList,
   onDeleteList,
   onQuickAddInList,
 }: ListsScreenProps) {
@@ -59,6 +62,9 @@ export function ListsScreen({
   const [showNewListForm, setShowNewListForm] = useState(false);
   const [newListTitle, setNewListTitle] = useState('');
   const [newListColor, setNewListColor] = useState(LIST_COLORS[0]);
+  const [editingList, setEditingList] = useState<TaskList | null>(null);
+  const [editListTitle, setEditListTitle] = useState('');
+  const [editListColor, setEditListColor] = useState(LIST_COLORS[0]);
   const [confirmDeleteList, setConfirmDeleteList] = useState<TaskList | null>(null);
 
   const activeReminders = reminders.filter((r) => !r.deletedAt && !r.isCompleted);
@@ -82,6 +88,25 @@ export function ListsScreen({
     });
     setNewListTitle('');
     setShowNewListForm(false);
+  }
+
+  function startEditList(list: TaskList) {
+    setEditingList(list);
+    setEditListTitle(list.title);
+    setEditListColor(list.colorHex);
+    setShowNewListForm(false);
+  }
+
+  async function handleUpdateListSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingList) return;
+    const trimmed = editListTitle.trim();
+    if (!trimmed) return;
+    await onUpdateList(editingList.id, {
+      title: trimmed,
+      colorHex: editListColor,
+    });
+    setEditingList(null);
   }
 
   async function handleConfirmDelete() {
@@ -160,7 +185,10 @@ export function ListsScreen({
           </h2>
           <button
             type="button"
-            onClick={() => setShowNewListForm((v) => !v)}
+            onClick={() => {
+              setEditingList(null);
+              setShowNewListForm((v) => !v);
+            }}
             className="min-h-[44px] px-3 py-1.5 rounded-xl bg-teal-500/10 text-teal-700 dark:text-teal-300 text-xs font-semibold inline-flex items-center gap-1"
           >
             <Plus className="w-4 h-4" />
@@ -179,7 +207,7 @@ export function ListsScreen({
                 type="button"
                 onClick={() => setShowNewListForm(false)}
                 aria-label="Đóng khung tạo danh sách"
-                className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-slate-400"
+                className="h-11 w-11 -mr-2 inline-flex items-center justify-center rounded-lg text-slate-400"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -193,25 +221,88 @@ export function ListsScreen({
               autoFocus
             />
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 {LIST_COLORS.map((hex) => (
                   <button
                     key={hex}
                     type="button"
                     onClick={() => setNewListColor(hex)}
                     aria-label={`Chọn màu ${hex}`}
-                    className={`w-8 h-8 rounded-full inline-flex items-center justify-center ${
-                      newListColor === hex ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white' : ''
-                    }`}
-                    style={{ backgroundColor: hex }}
-                  />
+                    className="h-11 w-11 inline-flex items-center justify-center rounded-xl"
+                  >
+                    <span
+                      className={`w-7 h-7 rounded-full ${
+                        newListColor === hex
+                          ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white'
+                          : ''
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  </button>
                 ))}
               </div>
               <button
                 type="submit"
-                className="min-h-[44px] px-4 rounded-xl bg-teal-600 text-white text-xs font-semibold"
+                className="min-h-[44px] px-4 rounded-xl bg-teal-600 text-white text-xs font-semibold shrink-0"
               >
                 Lưu
+              </button>
+            </div>
+          </form>
+        )}
+
+        {editingList && (
+          <form
+            onSubmit={handleUpdateListSubmit}
+            className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold">
+                Sửa danh sách &ldquo;{editingList.title}&rdquo;
+              </span>
+              <button
+                type="button"
+                onClick={() => setEditingList(null)}
+                aria-label="Đóng khung sửa danh sách"
+                className="h-11 w-11 -mr-2 inline-flex items-center justify-center rounded-lg text-slate-400"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              value={editListTitle}
+              onChange={(e) => setEditListTitle(e.target.value)}
+              placeholder="Tên danh sách"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+              autoFocus
+            />
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                {LIST_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => setEditListColor(hex)}
+                    aria-label={`Chọn màu ${hex}`}
+                    className="h-11 w-11 inline-flex items-center justify-center rounded-xl"
+                  >
+                    <span
+                      className={`w-7 h-7 rounded-full ${
+                        editListColor === hex
+                          ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white'
+                          : ''
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  </button>
+                ))}
+              </div>
+              <button
+                type="submit"
+                className="min-h-[44px] px-4 rounded-xl bg-teal-600 text-white text-xs font-semibold shrink-0"
+              >
+                Cập nhật
               </button>
             </div>
           </form>
@@ -247,14 +338,24 @@ export function ListsScreen({
                 </button>
 
                 {!isProtected && (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteList(list)}
-                    aria-label={`Xóa danh sách ${list.title}`}
-                    className="h-11 w-9 inline-flex items-center justify-center text-red-500 hover:bg-red-500/10 rounded-r-xl"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => startEditList(list)}
+                      aria-label={`Sửa danh sách ${list.title}`}
+                      className="h-11 w-11 inline-flex items-center justify-center text-slate-400 hover:text-teal-500 hover:bg-teal-500/10"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteList(list)}
+                      aria-label={`Xóa danh sách ${list.title}`}
+                      className="h-11 w-11 inline-flex items-center justify-center text-red-500 hover:bg-red-500/10 rounded-r-xl"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </>
                 )}
               </div>
             );

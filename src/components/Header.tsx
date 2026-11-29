@@ -84,7 +84,7 @@ export function Header({
   const badge = computeZaloBadge(isOnline, isConfigured, status);
 
   return (
-    <header className="shrink-0 flex items-center justify-between px-4 pt-3 pb-2.5 bg-white/90 dark:bg-slate-900/90 backdrop-blur border-b border-slate-200/80 dark:border-slate-800">
+    <header className="shrink-0 flex items-center justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2.5 bg-white/90 dark:bg-slate-900/90 backdrop-blur border-b border-slate-200/80 dark:border-slate-800">
       <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">
         {title}
       </h1>

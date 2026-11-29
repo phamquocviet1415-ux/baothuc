@@ -85,7 +85,9 @@ export function ReminderDetailSheet({
     setIsUrgent(reminder.isUrgent);
     setRrule(reminder.rrule ?? '');
     setListId(reminder.listId);
-    setAlertOffsets(reminder.alertOffsets?.length ? [...reminder.alertOffsets] : [0]);
+    setAlertOffsets(
+      Array.isArray(reminder.alertOffsets) ? [...reminder.alertOffsets] : [0]
+    );
     setAutoUrgentHint(false);
   }, [reminder]);
 

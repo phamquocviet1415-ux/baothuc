@@ -147,99 +147,107 @@ export function ReminderItem({
         </span>
       </button>
 
-      <button
-        type="button"
-        onClick={() => onSelect(reminder)}
-        className="flex-1 min-w-0 text-left py-0.5 focus:outline-none"
-      >
-        <div
-          className={`text-sm font-medium leading-snug break-words ${
-            reminder.isCompleted
-              ? 'line-through text-slate-400 dark:text-slate-500'
-              : 'text-slate-900 dark:text-slate-100'
-          }`}
+      <div className="flex-1 min-w-0">
+        <button
+          type="button"
+          onClick={() => onSelect(reminder)}
+          className="w-full text-left py-0.5 focus:outline-none"
         >
-          {reminder.title}
-        </div>
+          <div
+            className={`w-full text-sm font-medium leading-snug break-words ${
+              reminder.isCompleted
+                ? 'line-through text-slate-400 dark:text-slate-500'
+                : 'text-slate-900 dark:text-slate-100'
+            }`}
+          >
+            {reminder.title}
+          </div>
 
-        {reminder.notes && (
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 line-clamp-1">
-            {reminder.notes}
-          </p>
-        )}
-
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-          {dueInfo && (
-            <span
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium ${
-                dueInfo.isOverdue && !reminder.isCompleted
-                  ? 'bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/30 font-semibold'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              <Calendar className="w-3 h-3" />
-              <span>{dueInfo.text}</span>
-            </span>
+          {reminder.notes && (
+            <p className="mt-0.5 w-full text-xs text-slate-500 dark:text-slate-400 line-clamp-2 break-words">
+              {reminder.notes}
+            </p>
           )}
+        </button>
 
-          {reminder.rrule && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-indigo-500/10 text-indigo-600 dark:text-indigo-300">
-              <Repeat className="w-3 h-3" />
-              <span>{RRULE_LABELS[reminder.rrule]}</span>
-            </span>
-          )}
-
-          {zaloLabel && (
-            <span
-              title={`Nhắc Zalo: ${zaloLabel}`}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-teal-500/10 text-teal-700 dark:text-teal-300"
-            >
-              <Bell className="w-3 h-3" />
-              <span>{zaloLabel}</span>
-            </span>
-          )}
-
-          {listTitle && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+        <div className="mt-1.5 flex items-center justify-between gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => onSelect(reminder)}
+            className="flex flex-wrap items-center gap-1.5 text-left focus:outline-none"
+          >
+            {dueInfo && (
               <span
-                className="w-2 h-2 rounded-full"
-                style={{ backgroundColor: listColorHex ?? '#0d9488' }}
-              />
-              <span>{listTitle}</span>
-            </span>
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium ${
+                  dueInfo.isOverdue && !reminder.isCompleted
+                    ? 'bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/30 font-semibold'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Calendar className="w-3 h-3" />
+                <span>{dueInfo.text}</span>
+              </span>
+            )}
+
+            {reminder.rrule && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-indigo-500/10 text-indigo-600 dark:text-indigo-300">
+                <Repeat className="w-3 h-3" />
+                <span>{RRULE_LABELS[reminder.rrule]}</span>
+              </span>
+            )}
+
+            {zaloLabel && (
+              <span
+                title={`Nhắc Zalo: ${zaloLabel}`}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-teal-500/10 text-teal-700 dark:text-teal-300"
+              >
+                <Bell className="w-3 h-3" />
+                <span>{zaloLabel}</span>
+              </span>
+            )}
+
+            {listTitle && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: listColorHex ?? '#0d9488' }}
+                />
+                <span>{listTitle}</span>
+              </span>
+            )}
+          </button>
+
+          {!reminder.isCompleted && (
+            <div
+              className="shrink-0 flex items-center -mr-1.5 ml-auto"
+              aria-label="Đổi nhanh ô ma trận"
+            >
+              {QUADRANT_DOTS.map((dot) => {
+                const isCurrent = quadrant === dot.quadrant;
+                return (
+                  <button
+                    key={dot.quadrant}
+                    type="button"
+                    onClick={() => {
+                      if (!isCurrent) onMoveQuadrant(reminder.id, dot.quadrant);
+                    }}
+                    aria-label={dot.label}
+                    aria-pressed={isCurrent}
+                    className="h-9 w-9 inline-flex items-center justify-center rounded-lg active:scale-90 transition"
+                  >
+                    <span
+                      className={`w-3.5 h-3.5 rounded-full transition-transform ${
+                        isCurrent ? `${dot.activeRing} scale-110` : 'opacity-45 hover:opacity-90'
+                      }`}
+                      style={{ backgroundColor: dot.colorHex }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
-      </button>
-
-      {!reminder.isCompleted && (
-        <div
-          className="shrink-0 flex items-center gap-0.5 self-center"
-          aria-label="Đổi nhanh ô ma trận"
-        >
-          {QUADRANT_DOTS.map((dot) => {
-            const isCurrent = quadrant === dot.quadrant;
-            return (
-              <button
-                key={dot.quadrant}
-                type="button"
-                onClick={() => {
-                  if (!isCurrent) onMoveQuadrant(reminder.id, dot.quadrant);
-                }}
-                aria-label={dot.label}
-                aria-pressed={isCurrent}
-                className="h-11 w-11 inline-flex items-center justify-center rounded-lg active:scale-90 transition"
-              >
-                <span
-                  className={`w-3.5 h-3.5 rounded-full transition-transform ${
-                    isCurrent ? `${dot.activeRing} scale-110` : 'opacity-45 hover:opacity-90'
-                  }`}
-                  style={{ backgroundColor: dot.colorHex }}
-                />
-              </button>
-            );
-          })}
-        </div>
-      )}
+      </div>
     </div>
   );
 }

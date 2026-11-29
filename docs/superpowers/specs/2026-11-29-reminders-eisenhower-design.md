@@ -59,7 +59,7 @@ baothuc/
 ```mermaid
 flowchart LR
   App["PWA (Dexie, offline)"] -- "khi online: PUT /api/reminders (Bearer APP_SECRET)" --> W["Worker"]
-  W --> D1[("D1: reminders, settings")]
+  W --> D1[("D1: reminders, alerts, settings")]
   Cron["Cron mỗi phút"] --> W
   W -- "sendMessage" --> Z["Zalo Bot API"]
   W -- "getUpdates (liên kết chat_id)" --> Z
@@ -68,7 +68,7 @@ flowchart LR
 ### 7.1 Dữ liệu cục bộ (Dexie `RemindersEisenhowerDB`)
 
 - `lists`: `id` (UUID, `crypto.randomUUID()`), `title`, `colorHex`, `iconName`, `sortOrder`, `updatedAt`, `deletedAt`.
-- `reminders`: đúng các trường trong yêu cầu (`id, listId, title, notes?, dueDate?, hasTime, isCompleted, completedAt?, isImportant, isUrgent, quadrantSortOrder, rrule?, updatedAt, deletedAt`) **+ `syncedAt?`** (ISO; *quyết định của builder*) để biết bản ghi nào cần đẩy lên Worker (`updatedAt > syncedAt`).
+- `reminders`: đúng các trường trong yêu cầu (`id, listId, title, notes?, dueDate?, hasTime, isCompleted, completedAt?, isImportant, isUrgent, quadrantSortOrder, rrule?, updatedAt, deletedAt`) **+ `syncedAt?`** (ISO; *quyết định của builder*) để biết bản ghi nào cần đẩy lên Worker (`updatedAt > syncedAt`) **+ `alertOffsets: number[]`** — các mốc nhắc Zalo tính bằng phút trước giờ hẹn, chọn nhiều được trong `{60, 30, 0}` (60 = trước 1 giờ, 30 = trước 30 phút, 0 = đúng giờ). Mặc định `[0]`. Mảng rỗng = không nhắc Zalo.
 - Bảng phụ `settings` (key/value) cho: `apiBaseUrl`, `appSecret`, cờ đã seed.
 - Xóa = soft delete (`deletedAt`); mọi truy vấn lọc `deletedAt` rỗng.
 - Seed lần đầu: List "Cá nhân" + 4 lời nhắc mẫu, mỗi ô Q1–Q4 một việc.
@@ -78,7 +78,8 @@ flowchart LR
 - **Ô ma trận** suy ra từ (`isImportant`, `isUrgent`). Đổi ô = set 2 cờ + đặt `quadrantSortOrder` cuối ô mới.
 - **Tự động khẩn cấp:** khi tạo/sửa mà `dueDate` nằm trong 24h tới (hoặc đã quá hạn) → bật `isUrgent = true` mặc định trong form (người dùng tắt được). Không tự đổi ngầm về sau.
 - **Lặp lại:** `rrule` ∈ `FREQ=DAILY | FREQ=WEEKLY | FREQ=MONTHLY`. Khi đánh dấu xong một việc lặp → tạo bản ghi mới cùng nội dung/ô với `dueDate` kế tiếp (tháng: giữ ngày, kẹp về ngày cuối tháng nếu thiếu).
-- **Giờ gửi nhắc (`notifyAt`):** `hasTime = true` → đúng `dueDate`; cả ngày → **08:00 giờ VN** của ngày đó (*quyết định của builder*).
+- **Giờ hẹn (`dueAt`):** `hasTime = true` → đúng `dueDate`; cả ngày → **08:00 giờ VN** của ngày đó (*quyết định của builder*).
+- **Mốc nhắc Zalo:** với mỗi offset trong `alertOffsets` → một lần gửi lúc `dueAt − offset`. Việc lặp: bản kế tiếp giữ nguyên `alertOffsets`.
 
 ### 7.3 Bộ tách từ khóa tiếng Việt (Quick Add)
 
@@ -93,17 +94,20 @@ Nhận diện và **xóa khỏi tiêu đề**:
 ### 7.4 Worker (`worker/`)
 
 - **Bí mật** (`wrangler secret put`): `ZALO_BOT_TOKEN`, `APP_SECRET`. Biến thường: `ALLOWED_ORIGIN` (URL Pages).
-- **D1** bảng `reminders(id PK, title, notify_at, quadrant, is_completed, deleted_at, updated_at, notified_at)`, bảng `settings(key PK, value)` lưu `chat_id`.
+- **D1:**
+  - `reminders(id PK, title, due_at, quadrant, is_completed, deleted_at, updated_at)`
+  - `alerts(id PK = "<reminderId>:<offset>", reminder_id, offset_min, notify_at, notified_at, status)` — một dòng cho mỗi mốc nhắc; `status ∈ pending | sent | skipped`.
+  - `settings(key PK, value)` lưu `chat_id` và trạng thái.
 - **API** (yêu cầu `Authorization: Bearer APP_SECRET`, CORS chỉ cho `ALLOWED_ORIGIN`):
-  - `PUT /api/reminders` — upsert theo lô `[{id, title, notifyAt|null, quadrant, isCompleted, deletedAt, updatedAt}]`. Bỏ qua bản ghi cũ hơn (`updatedAt` nhỏ hơn bản trên server). Nếu `notifyAt` thay đổi → đặt lại `notified_at = NULL`.
+  - `PUT /api/reminders` — upsert theo lô `[{id, title, dueAt|null, alertOffsets, quadrant, isCompleted, deletedAt, updatedAt}]`. Bỏ qua bản ghi cũ hơn (`updatedAt` nhỏ hơn bản trên server). Khi `dueAt` hoặc `alertOffsets` đổi → tạo lại các dòng `alerts` của việc đó (giữ dòng `sent` nếu `notify_at` không đổi để không gửi trùng). Mốc trước giờ (60/30) mà lúc upsert đã qua → `skipped` (không gửi bù); mốc đúng giờ theo luật bù 24h của cron.
   - `POST /api/link` — gọi `getUpdates`, lấy `chat_id` của tin mới nhất gửi tới bot, lưu vào `settings`, gửi tin xác nhận “Đã liên kết”.
   - `POST /api/test` — body `{text?}`; gửi tin thử “✅ Tin thử từ Reminders lúc HH:mm:ss” (hoặc nội dung người dùng gõ) tới `chat_id` đã liên kết. Trả về `{ok, sentAt, zaloResponse | error}` — lỗi Zalo được trả nguyên văn (mã + mô tả) để hiển thị.
   - `GET /api/status` — trả về: `worker: ok`, `bot` (gọi `getMe` của Zalo: hợp lệ/không + tên bot), `linked` (có `chat_id` chưa + tên hiển thị người dùng lấy từ tin `getUpdates` lúc liên kết + thời điểm liên kết), `pending` (số lịch nhắc đang chờ), `lastSend` (thời điểm + kết quả lần gửi gần nhất, kể cả cron), `lastCronAt`.
   - `POST /api/unlink` — xóa `chat_id` (để liên kết lại tài khoản khác).
-  - `POST /api/test-scheduled` — chèn thẳng vào D1 một lịch nhắc thử `id = "test-<uuid>"`, tiêu đề “🧪 Nhắc thử”, `notify_at = now + 2 phút`; cron gửi như bình thường rồi xóa bản ghi `test-*` sau khi gửi. Không tạo gì trong Dexie.
+  - `POST /api/test-scheduled` — chèn thẳng vào D1 một việc thử `id = "test-<uuid>"`, tiêu đề “🧪 Nhắc thử”, `due_at = now + 2 phút` với một mốc `0` (đúng giờ); cron gửi như bình thường rồi xóa việc `test-*` sau khi gửi. Không tạo gì trong Dexie.
 - Worker ghi `last_send_at`, `last_send_ok`, `last_send_error`, `last_cron_at` vào bảng `settings`.
-- **Cron `* * * * *`:** chọn bản ghi `notify_at <= now AND notified_at IS NULL AND is_completed = 0 AND deleted_at IS NULL AND notify_at > now - 24h`; gửi Zalo; đặt `notified_at = now` khi thành công (lỗi → để lần cron sau thử lại). Bản ghi quá 24h bị bỏ qua (đánh dấu `notified_at`) để không xả tin cũ.
-- **Nội dung tin:** `⏰ {title}` / `🕒 {HH:mm dd/MM}` / `{🔴 Q1 Làm ngay | 🔵 Q2 Lên lịch | 🟠 Q3 Ủy quyền | ⚪ Q4 Để sau}`.
+- **Cron `* * * * *`:** chọn `alerts` có `status = pending AND notify_at <= now`, nối với `reminders` chưa xong và chưa xóa; gửi Zalo; thành công → `sent` (lỗi → giữ `pending`, lần cron sau thử lại). Mốc đã quá 24h → `skipped` để không xả tin cũ. Hoàn thành/xóa việc → các mốc còn `pending` không được gửi.
+- **Nội dung tin** (dòng đầu theo mốc): `⏰ Còn 1 giờ: {title}` / `⏰ Còn 30 phút: {title}` / `🔔 Đến giờ: {title}`; dòng 2 `🕒 {HH:mm dd/MM}`; dòng 3 `{🔴 Q1 Làm ngay | 🔵 Q2 Lên lịch | 🟠 Q3 Ủy quyền | ⚪ Q4 Để sau}`.
 
 ### 7.5 Đồng bộ phía app
 
@@ -123,7 +127,8 @@ Nhận diện và **xóa khỏi tiêu đề**:
   - **Gửi tin thử:** ô nhập nội dung (tùy chọn, mặc định tin thử có giờ) + nút **Gửi thử**; kết quả hiện ngay bên dưới (thành công kèm giờ gửi, hoặc lỗi nguyên văn từ Zalo/Worker). Nút **Thử nhắc hẹn giờ**: tạo lịch nhắc thử sau 2 phút để kiểm tra cron thật sự gửi (việc thử tự xóa sau khi gửi).
 - Màn Ma trận: nửa trên lưới 2×2 thẻ màu kèm số việc chưa xong; chạm thẻ → danh sách bên dưới trượt (CSS transform) sang việc của ô đó; mỗi việc có nút đổi ô nhanh (4 chấm màu).
 - Danh sách: các List + smart list Lịch trình, Tất cả; tạo/sửa/xóa List.
-- Chi tiết/sửa việc: bottom sheet (tiêu đề, ghi chú, ngày, giờ, lặp, ô, List).
+- Chi tiết/sửa việc: bottom sheet (tiêu đề, ghi chú, ngày, giờ, lặp, ô, List, **Nhắc qua Zalo**).
+- **Nhắc qua Zalo** (hiện khi việc có ngày): 3 nút bật/tắt chọn nhiều — `[Trước 1 giờ] [Trước 30 phút] [Đúng giờ]`, mặc định chỉ “Đúng giờ”. Cũng có trong Quick Add (hàng nút nhanh, biểu tượng chuông). Việc cả ngày: các mốc tính theo 08:00 (ghi chú nhỏ dưới nút). Danh sách việc hiển thị biểu tượng chuông kèm số mốc.
 
 ### 7.7 Quyết định bổ sung (quyết định của builder, sau vòng review)
 

@@ -97,8 +97,11 @@ Nhận diện và **xóa khỏi tiêu đề**:
 - **API** (yêu cầu `Authorization: Bearer APP_SECRET`, CORS chỉ cho `ALLOWED_ORIGIN`):
   - `PUT /api/reminders` — upsert theo lô `[{id, title, notifyAt|null, quadrant, isCompleted, deletedAt, updatedAt}]`. Bỏ qua bản ghi cũ hơn (`updatedAt` nhỏ hơn bản trên server). Nếu `notifyAt` thay đổi → đặt lại `notified_at = NULL`.
   - `POST /api/link` — gọi `getUpdates`, lấy `chat_id` của tin mới nhất gửi tới bot, lưu vào `settings`, gửi tin xác nhận “Đã liên kết”.
-  - `POST /api/test` — gửi tin thử.
-  - `GET /api/status` — đã liên kết chưa, số lịch nhắc đang chờ.
+  - `POST /api/test` — body `{text?}`; gửi tin thử “✅ Tin thử từ Reminders lúc HH:mm:ss” (hoặc nội dung người dùng gõ) tới `chat_id` đã liên kết. Trả về `{ok, sentAt, zaloResponse | error}` — lỗi Zalo được trả nguyên văn (mã + mô tả) để hiển thị.
+  - `GET /api/status` — trả về: `worker: ok`, `bot` (gọi `getMe` của Zalo: hợp lệ/không + tên bot), `linked` (có `chat_id` chưa + tên hiển thị người dùng lấy từ tin `getUpdates` lúc liên kết + thời điểm liên kết), `pending` (số lịch nhắc đang chờ), `lastSend` (thời điểm + kết quả lần gửi gần nhất, kể cả cron), `lastCronAt`.
+  - `POST /api/unlink` — xóa `chat_id` (để liên kết lại tài khoản khác).
+  - `POST /api/test-scheduled` — chèn thẳng vào D1 một lịch nhắc thử `id = "test-<uuid>"`, tiêu đề “🧪 Nhắc thử”, `notify_at = now + 2 phút`; cron gửi như bình thường rồi xóa bản ghi `test-*` sau khi gửi. Không tạo gì trong Dexie.
+- Worker ghi `last_send_at`, `last_send_ok`, `last_send_error`, `last_cron_at` vào bảng `settings`.
 - **Cron `* * * * *`:** chọn bản ghi `notify_at <= now AND notified_at IS NULL AND is_completed = 0 AND deleted_at IS NULL AND notify_at > now - 24h`; gửi Zalo; đặt `notified_at = now` khi thành công (lỗi → để lần cron sau thử lại). Bản ghi quá 24h bị bỏ qua (đánh dấu `notified_at`) để không xả tin cũ.
 - **Nội dung tin:** `⏰ {title}` / `🕒 {HH:mm dd/MM}` / `{🔴 Q1 Làm ngay | 🔵 Q2 Lên lịch | 🟠 Q3 Ủy quyền | ⚪ Q4 Để sau}`.
 
@@ -111,7 +114,13 @@ Nhận diện và **xóa khỏi tiêu đề**:
 ### 7.6 Giao diện (mobile-first, vùng ngón cái)
 
 - Khung chính `h-[100dvh]`, safe-area insets; dark mode `prefers-color-scheme`.
-- Bottom nav cố định: **Hôm nay | Ma trận | Danh sách**, nút nổi **`+`** mở Quick Add. Biểu tượng bánh răng ở header mở **Cài đặt** (URL Worker, APP_SECRET, nút “Liên kết Zalo”, “Gửi thử”, trạng thái).
+- Bottom nav cố định: **Hôm nay | Ma trận | Danh sách**, nút nổi **`+`** mở Quick Add. Biểu tượng bánh răng ở header mở **Cài đặt**.
+- **Chỉ báo kết nối Zalo luôn hiển thị** ở header mọi màn: chấm màu + nhãn ngắn — 🟢 “Zalo” (đã liên kết, lần gửi gần nhất OK), 🟡 “Chưa liên kết” / “Đang chờ đồng bộ”, 🔴 “Lỗi Zalo” (bot không hợp lệ, gửi lỗi, hoặc không gọi được Worker), ⚪ “Offline”. Chạm vào → mở thẳng phần Kết nối Zalo trong Cài đặt. Trạng thái lấy từ `GET /api/status` khi app mở, khi hiện lại, khi online và mỗi 60 giây lúc app đang mở; lưu bản gần nhất vào `settings` cục bộ để hiển thị khi offline.
+- **Cài đặt › Kết nối Zalo** (thẻ riêng ở đầu trang):
+  - Ô nhập URL Worker + APP_SECRET (ẩn/hiện), nút “Lưu & kiểm tra”.
+  - Danh sách kiểm tra từng bước, mỗi dòng có ✅/❌ và mô tả lỗi: (1) Gọi được Worker, (2) Mật khẩu APP_SECRET đúng, (3) Token bot hợp lệ — hiện tên bot, (4) Đã liên kết tài khoản Zalo — hiện tên hiển thị + ngày liên kết, (5) Lần gửi gần nhất + lần cron chạy gần nhất, số lịch nhắc đang chờ.
+  - Hướng dẫn liên kết 2 bước ngay trên thẻ: “Mở Zalo, nhắn tin bất kỳ cho bot” → nút **Liên kết Zalo**. Đã liên kết thì có nút **Hủy liên kết**.
+  - **Gửi tin thử:** ô nhập nội dung (tùy chọn, mặc định tin thử có giờ) + nút **Gửi thử**; kết quả hiện ngay bên dưới (thành công kèm giờ gửi, hoặc lỗi nguyên văn từ Zalo/Worker). Nút **Thử nhắc hẹn giờ**: tạo lịch nhắc thử sau 2 phút để kiểm tra cron thật sự gửi (việc thử tự xóa sau khi gửi).
 - Màn Ma trận: nửa trên lưới 2×2 thẻ màu kèm số việc chưa xong; chạm thẻ → danh sách bên dưới trượt (CSS transform) sang việc của ô đó; mỗi việc có nút đổi ô nhanh (4 chấm màu).
 - Danh sách: các List + smart list Lịch trình, Tất cả; tạo/sửa/xóa List.
 - Chi tiết/sửa việc: bottom sheet (tiêu đề, ghi chú, ngày, giờ, lặp, ô, List).

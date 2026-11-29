@@ -12,4 +12,4 @@ ALLOWED_ORIGIN = "*"
 binding = "DB"
 database_name = "baothuc-db"
 # Replace with the real database_id output by `wrangler d1 create baothuc-db`
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "edb20cb3-1ed2-47e2-a6c8-0834def032df"

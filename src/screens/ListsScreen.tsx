@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import {
   Calendar,
   CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   FolderKanban,
   Layers,
   Pencil,
@@ -9,7 +11,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { filterToday, groupScheduledByDate } from '../lib/domain';
+import {
+  buildMonthCalendarGrid,
+  filterToday,
+  getQuadrant,
+  groupScheduledByDate,
+  toVnDateKey,
+} from '../lib/domain';
 import type { Quadrant, Reminder, TaskList } from '../types/models';
 import { ReminderItem } from '../components/ReminderItem';
 
@@ -67,10 +75,58 @@ export function ListsScreen({
   const [editListColor, setEditListColor] = useState(LIST_COLORS[0]);
   const [confirmDeleteList, setConfirmDeleteList] = useState<TaskList | null>(null);
 
+  const todayKey = useMemo(() => toVnDateKey(new Date().toISOString()), []);
+  const [initialYear, initialMonth] = useMemo(() => {
+    const [y, m] = todayKey.split('-').map(Number);
+    return [y, m];
+  }, [todayKey]);
+
+  const [calendarYear, setCalendarYear] = useState<number>(initialYear);
+  const [calendarMonth, setCalendarMonth] = useState<number>(initialMonth);
+  const [selectedDateKey, setSelectedDateKey] = useState<string | null>(todayKey);
+
   const activeReminders = reminders.filter((r) => !r.deletedAt && !r.isCompleted);
   const todayItems = filterToday(reminders);
   const scheduledGroups = groupScheduledByDate(reminders);
   const scheduledCount = scheduledGroups.reduce((acc, g) => acc + g.items.length, 0);
+
+  const scheduledMap = useMemo(() => {
+    const map = new Map<string, Reminder[]>();
+    for (const g of scheduledGroups) {
+      map.set(g.dateKey, g.items);
+    }
+    return map;
+  }, [scheduledGroups]);
+
+  const calendarCells = useMemo(
+    () => buildMonthCalendarGrid(calendarYear, calendarMonth),
+    [calendarYear, calendarMonth]
+  );
+
+  function goPrevMonth() {
+    if (calendarMonth === 1) {
+      setCalendarYear((y) => y - 1);
+      setCalendarMonth(12);
+    } else {
+      setCalendarMonth((m) => m - 1);
+    }
+  }
+
+  function goNextMonth() {
+    if (calendarMonth === 12) {
+      setCalendarYear((y) => y + 1);
+      setCalendarMonth(1);
+    } else {
+      setCalendarMonth((m) => m + 1);
+    }
+  }
+
+  function jumpToToday() {
+    const [y, m] = todayKey.split('-').map(Number);
+    setCalendarYear(y);
+    setCalendarMonth(m);
+    setSelectedDateKey(todayKey);
+  }
 
   const countByListId = new Map<string, number>();
   for (const r of activeReminders) {
@@ -423,15 +479,201 @@ export function ListsScreen({
 
         {activeView.kind === 'smart' && activeView.key === 'scheduled' && (
           <div className="space-y-4">
-            <h3 className="text-sm font-bold">Lịch trình theo ngày ({scheduledCount})</h3>
-            {scheduledGroups.length === 0 ? (
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold">Lịch trình theo ngày ({scheduledCount})</h3>
+              {selectedDateKey && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDateKey(null)}
+                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Xem tất cả ngày
+                </button>
+              )}
+            </div>
+
+            {/* Interactive Month Calendar */}
+            <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <CalendarDays className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                  <span className="text-sm font-bold">
+                    Tháng {calendarMonth}/{calendarYear}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={jumpToToday}
+                    className="min-h-[38px] px-2.5 rounded-xl bg-teal-500/10 text-teal-700 dark:text-teal-300 text-xs font-semibold"
+                  >
+                    Hôm nay
+                  </button>
+                  <button
+                    type="button"
+                    onClick={goPrevMonth}
+                    aria-label="Tháng trước"
+                    className="h-10 w-10 inline-flex items-center justify-center rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={goNextMonth}
+                    aria-label="Tháng sau"
+                    className="h-10 w-10 inline-flex items-center justify-center rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Weekday Headers (T2..CN) */}
+              <div className="grid grid-cols-7 gap-1 text-center">
+                {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((wd) => (
+                  <div
+                    key={wd}
+                    className="text-[11px] font-bold text-slate-400 dark:text-slate-500 py-1"
+                  >
+                    {wd}
+                  </div>
+                ))}
+              </div>
+
+              {/* Calendar Days Grid */}
+              <div className="grid grid-cols-7 gap-1.5">
+                {calendarCells.map((cell, idx) => {
+                  if (!cell) {
+                    return <div key={`empty-${idx}`} className="h-11" />;
+                  }
+
+                  const dayItems = scheduledMap.get(cell.dateKey) ?? [];
+                  const hasSchedule = dayItems.length > 0;
+                  const isSelected = selectedDateKey === cell.dateKey;
+                  const isToday = cell.dateKey === todayKey;
+                  const hasQ1 = dayItems.some((r) => getQuadrant(r) === 'Q1');
+                  const isOverdueDay = hasSchedule && cell.dateKey < todayKey;
+
+                  let cellClasses =
+                    'bg-slate-50 dark:bg-slate-800/40 text-slate-700 dark:text-slate-300 border-transparent hover:bg-slate-100 dark:hover:bg-slate-800';
+
+                  if (isSelected) {
+                    cellClasses =
+                      'bg-teal-600 text-white border-teal-600 shadow-sm ring-2 ring-teal-500/40 font-bold';
+                  } else if (isOverdueDay) {
+                    cellClasses =
+                      'bg-rose-500/15 dark:bg-rose-500/20 text-rose-700 dark:text-rose-200 border-rose-500/40 font-bold';
+                  } else if (hasSchedule && hasQ1) {
+                    cellClasses =
+                      'bg-amber-500/20 dark:bg-amber-500/25 text-amber-800 dark:text-amber-200 border-amber-500/40 font-bold';
+                  } else if (hasSchedule) {
+                    cellClasses =
+                      'bg-teal-500/15 dark:bg-teal-500/25 text-teal-800 dark:text-teal-200 border-teal-500/40 font-bold';
+                  } else if (isToday) {
+                    cellClasses =
+                      'bg-slate-100 dark:bg-slate-800 text-teal-700 dark:text-teal-300 border-teal-500 font-bold';
+                  }
+
+                  return (
+                    <button
+                      key={cell.dateKey}
+                      type="button"
+                      onClick={() =>
+                        setSelectedDateKey((prev) =>
+                          prev === cell.dateKey ? null : cell.dateKey
+                        )
+                      }
+                      aria-label={`Ngày ${cell.day}, ${dayItems.length} lời nhắc`}
+                      aria-pressed={isSelected}
+                      className={`h-11 rounded-xl border text-xs flex flex-col items-center justify-center relative transition ${cellClasses}`}
+                    >
+                      <span>{cell.day}</span>
+                      {hasSchedule && (
+                        <span
+                          className={`mt-0.5 px-1 min-w-[16px] h-3.5 rounded-full text-[9px] leading-none inline-flex items-center justify-center font-bold ${
+                            isSelected
+                              ? 'bg-white text-teal-700'
+                              : isOverdueDay
+                                ? 'bg-rose-600 text-white'
+                                : hasQ1
+                                  ? 'bg-amber-600 text-white'
+                                  : 'bg-teal-600 text-white'
+                          }`}
+                        >
+                          {dayItems.length}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Legend */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-teal-500/30 border border-teal-500/60" />
+                    Có lịch
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-amber-500/30 border border-amber-500/60" />
+                    Có việc Q1
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-rose-500/30 border border-rose-500/60" />
+                    Quá hạn
+                  </span>
+                </div>
+                <span>Chạm ngày để xem</span>
+              </div>
+            </div>
+
+            {/* Filtered Day List or All Scheduled Days */}
+            {selectedDateKey ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold text-teal-700 dark:text-teal-400">
+                    {formatDateHeading(selectedDateKey)} (
+                    {(scheduledMap.get(selectedDateKey) ?? []).length} việc)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onQuickAddInList(undefined)}
+                    className="min-h-[36px] px-2.5 py-1 rounded-xl bg-teal-500/10 text-teal-700 dark:text-teal-300 text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Thêm lời nhắc</span>
+                  </button>
+                </div>
+
+                {(scheduledMap.get(selectedDateKey) ?? []).length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
+                    Không có lời nhắc nào trong {formatDateHeading(selectedDateKey).toLowerCase()}.
+                  </p>
+                ) : (
+                  (scheduledMap.get(selectedDateKey) ?? []).map((r) => (
+                    <ReminderItem
+                      key={r.id}
+                      reminder={r}
+                      onToggleComplete={onToggleComplete}
+                      onMoveQuadrant={onMoveQuadrant}
+                      onSelect={onSelectReminder}
+                    />
+                  ))
+                )}
+              </div>
+            ) : scheduledGroups.length === 0 ? (
               <p className="text-xs text-slate-500 py-4">Chưa có lời nhắc nào đặt ngày hẹn.</p>
             ) : (
               scheduledGroups.map((group) => (
                 <div key={group.dateKey} className="space-y-2">
-                  <div className="text-xs font-bold text-teal-700 dark:text-teal-400">
-                    {formatDateHeading(group.dateKey)}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDateKey(group.dateKey)}
+                    className="text-xs font-bold text-teal-700 dark:text-teal-400 hover:underline"
+                  >
+                    {formatDateHeading(group.dateKey)} ({group.items.length})
+                  </button>
                   {group.items.map((r) => (
                     <ReminderItem
                       key={r.id}

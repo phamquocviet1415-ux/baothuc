@@ -157,3 +157,42 @@ export function groupScheduledByDate(
       items: items.sort(compareByDueDateAsc),
     }));
 }
+
+export interface CalendarDayCell {
+  day: number;
+  dateKey: string;
+}
+
+/**
+ * Builds a Monday-first (T2..CN) calendar grid for a given year and 1-based month (1..12).
+ * Empty leading/trailing weekday slots are represented as `null`.
+ */
+export function buildMonthCalendarGrid(
+  year: number,
+  month1Based: number
+): Array<CalendarDayCell | null> {
+  const firstDayUtc = new Date(Date.UTC(year, month1Based - 1, 1));
+  const daysInMonth = new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
+  // getUTCDay(): 0 = Sun, 1 = Mon .. 6 = Sat -> convert to Monday-first index (0 = Mon .. 6 = Sun)
+  const leadingEmpty = (firstDayUtc.getUTCDay() + 6) % 7;
+
+  const cells: Array<CalendarDayCell | null> = [];
+  for (let i = 0; i < leadingEmpty; i++) {
+    cells.push(null);
+  }
+
+  const monthStr = String(month1Based).padStart(2, '0');
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dayStr = String(day).padStart(2, '0');
+    cells.push({
+      day,
+      dateKey: `${year}-${monthStr}-${dayStr}`,
+    });
+  }
+
+  while (cells.length % 7 !== 0) {
+    cells.push(null);
+  }
+
+  return cells;
+}

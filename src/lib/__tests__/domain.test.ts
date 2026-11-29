@@ -9,6 +9,7 @@ import {
   computeNextDueDate,
   filterToday,
   groupScheduledByDate,
+  buildMonthCalendarGrid,
 } from '../domain';
 
 function makeReminder(overrides: Partial<Reminder> = {}): Reminder {
@@ -108,5 +109,16 @@ describe('filterToday & groupScheduledByDate', () => {
     expect(groups.map((g) => g.dateKey)).toEqual(['2026-11-29', '2026-12-01']);
     expect(groups[0].items.map((r) => r.id)).toEqual(['d1-a', 'd1-b']);
     expect(groups[1].items.map((r) => r.id)).toEqual(['d2-a', 'd2-b']);
+  });
+
+  it('buildMonthCalendarGrid builds a Monday-first (T2..CN) calendar grid for a month', () => {
+    // November 2026: Nov 1 is Sunday (index 6 in Mon-first week), Nov 30 is Monday
+    const cells = buildMonthCalendarGrid(2026, 11);
+    expect(cells.length % 7).toBe(0);
+    // 6 leading nulls (Mon..Sat before Sun Nov 1)
+    expect(cells.slice(0, 6).every((c) => c === null)).toBe(true);
+    expect(cells[6]).toEqual({ day: 1, dateKey: '2026-11-01' });
+    const nov30 = cells.find((c) => c?.day === 30);
+    expect(nov30).toEqual({ day: 30, dateKey: '2026-11-30' });
   });
 });

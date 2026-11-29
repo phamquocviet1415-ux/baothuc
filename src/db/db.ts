@@ -41,6 +41,36 @@ async function resolveDefaultListId(): Promise<string> {
   return defaultList?.id ?? 'default';
 }
 
+function sameAlertOffsets(a: AlertOffset[], b: AlertOffset[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function isUnmodifiedSpawnedChild(child: Reminder, parent: Reminder): boolean {
+  if (child.deletedAt || child.isCompleted) return false;
+  if (parent.completedAt && child.updatedAt !== parent.completedAt) return false;
+  if (
+    child.listId !== parent.listId ||
+    child.title !== parent.title ||
+    child.notes !== parent.notes ||
+    child.hasTime !== parent.hasTime ||
+    child.isImportant !== parent.isImportant ||
+    child.isUrgent !== parent.isUrgent ||
+    child.rrule !== parent.rrule ||
+    !sameAlertOffsets(child.alertOffsets, parent.alertOffsets)
+  ) {
+    return false;
+  }
+  if (parent.rrule && parent.completedAt) {
+    const expectedDueDate = computeNextDueDate(
+      parent.dueDate ?? parent.completedAt,
+      parent.rrule,
+      new Date(parent.completedAt)
+    );
+    if (child.dueDate !== expectedDueDate) return false;
+  }
+  return true;
+}
+
 export async function getSetting(key: string): Promise<string | undefined> {
   const entry = await db.settings.get(key);
   return entry?.value;
@@ -138,38 +168,40 @@ export async function createReminder(
   input: Partial<Reminder> & { title: string; listId?: string },
   now: Date = new Date()
 ): Promise<Reminder> {
-  const nowIso = now.toISOString();
-  const listId = input.listId ?? (await resolveDefaultListId());
-  const isImportant = input.isImportant ?? false;
-  const isUrgent = input.isUrgent ?? (input.dueDate ? shouldAutoUrgent(input.dueDate, now) : false);
-  const quadrant = getQuadrant({ isImportant, isUrgent });
-  const quadrantSortOrder =
-    input.quadrantSortOrder ?? (await nextQuadrantSortOrder(quadrant));
-  const alertOffsets: AlertOffset[] = input.alertOffsets ? [...input.alertOffsets] : [0];
-  const isCompleted = input.isCompleted ?? false;
+  return db.transaction('rw', db.reminders, db.lists, async () => {
+    const nowIso = now.toISOString();
+    const listId = input.listId ?? (await resolveDefaultListId());
+    const isImportant = input.isImportant ?? false;
+    const isUrgent = input.isUrgent ?? (input.dueDate ? shouldAutoUrgent(input.dueDate, now) : false);
+    const quadrant = getQuadrant({ isImportant, isUrgent });
+    const quadrantSortOrder =
+      input.quadrantSortOrder ?? (await nextQuadrantSortOrder(quadrant));
+    const alertOffsets: AlertOffset[] = input.alertOffsets ? [...input.alertOffsets] : [0];
+    const isCompleted = input.isCompleted ?? false;
 
-  const reminder: Reminder = {
-    id: input.id ?? crypto.randomUUID(),
-    listId,
-    title: input.title,
-    notes: input.notes,
-    dueDate: input.dueDate,
-    hasTime: input.hasTime ?? false,
-    isCompleted,
-    completedAt: isCompleted ? (input.completedAt ?? nowIso) : input.completedAt,
-    isImportant,
-    isUrgent,
-    quadrantSortOrder,
-    rrule: input.rrule,
-    alertOffsets,
-    spawnedFromId: input.spawnedFromId,
-    syncedAt: input.syncedAt,
-    updatedAt: nowIso,
-    deletedAt: input.deletedAt,
-  };
+    const reminder: Reminder = {
+      id: input.id ?? crypto.randomUUID(),
+      listId,
+      title: input.title,
+      notes: input.notes,
+      dueDate: input.dueDate,
+      hasTime: input.hasTime ?? false,
+      isCompleted,
+      completedAt: isCompleted ? (input.completedAt ?? nowIso) : input.completedAt,
+      isImportant,
+      isUrgent,
+      quadrantSortOrder,
+      rrule: input.rrule,
+      alertOffsets,
+      spawnedFromId: input.spawnedFromId,
+      syncedAt: input.syncedAt,
+      updatedAt: nowIso,
+      deletedAt: input.deletedAt,
+    };
 
-  await db.reminders.put(reminder);
-  return reminder;
+    await db.reminders.put(reminder);
+    return reminder;
+  });
 }
 
 export async function updateReminder(
@@ -177,21 +209,23 @@ export async function updateReminder(
   patch: Partial<Reminder>,
   now: Date = new Date()
 ): Promise<Reminder> {
-  const existing = await db.reminders.get(id);
-  if (!existing) {
-    throw new Error(`Reminder not found: ${id}`);
-  }
+  return db.transaction('rw', db.reminders, async () => {
+    const existing = await db.reminders.get(id);
+    if (!existing) {
+      throw new Error(`Reminder not found: ${id}`);
+    }
 
-  const updated: Reminder = {
-    ...existing,
-    ...patch,
-    id: existing.id,
-    alertOffsets: patch.alertOffsets ? [...patch.alertOffsets] : existing.alertOffsets,
-    updatedAt: now.toISOString(),
-  };
+    const updated: Reminder = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      alertOffsets: patch.alertOffsets ? [...patch.alertOffsets] : existing.alertOffsets,
+      updatedAt: now.toISOString(),
+    };
 
-  await db.reminders.put(updated);
-  return updated;
+    await db.reminders.put(updated);
+    return updated;
+  });
 }
 
 export async function toggleCompleteReminder(
@@ -250,13 +284,7 @@ export async function toggleCompleteReminder(
     const uneditedChildren = await db.reminders
       .where('spawnedFromId')
       .equals(existing.id)
-      .filter(
-        (child) =>
-          !child.deletedAt &&
-          !child.isCompleted &&
-          child.title === existing.title &&
-          child.notes === existing.notes
-      )
+      .filter((child) => isUnmodifiedSpawnedChild(child, existing))
       .toArray();
 
     if (uneditedChildren.length > 0) {
@@ -278,34 +306,38 @@ export async function moveReminderQuadrant(
   target: Quadrant,
   now: Date = new Date()
 ): Promise<Reminder> {
-  const existing = await db.reminders.get(id);
-  if (!existing) {
-    throw new Error(`Reminder not found: ${id}`);
-  }
+  return db.transaction('rw', db.reminders, async () => {
+    const existing = await db.reminders.get(id);
+    if (!existing) {
+      throw new Error(`Reminder not found: ${id}`);
+    }
 
-  const flags = quadrantFlags(target);
-  const quadrantSortOrder = await nextQuadrantSortOrder(target, existing.id);
+    const flags = quadrantFlags(target);
+    const quadrantSortOrder = await nextQuadrantSortOrder(target, existing.id);
 
-  const updated: Reminder = {
-    ...existing,
-    ...flags,
-    quadrantSortOrder,
-    updatedAt: now.toISOString(),
-  };
+    const updated: Reminder = {
+      ...existing,
+      ...flags,
+      quadrantSortOrder,
+      updatedAt: now.toISOString(),
+    };
 
-  await db.reminders.put(updated);
-  return updated;
+    await db.reminders.put(updated);
+    return updated;
+  });
 }
 
 export async function softDeleteReminder(id: string, now: Date = new Date()): Promise<void> {
-  const existing = await db.reminders.get(id);
-  if (!existing) return;
+  await db.transaction('rw', db.reminders, async () => {
+    const existing = await db.reminders.get(id);
+    if (!existing) return;
 
-  const nowIso = now.toISOString();
-  await db.reminders.put({
-    ...existing,
-    deletedAt: nowIso,
-    updatedAt: nowIso,
+    const nowIso = now.toISOString();
+    await db.reminders.put({
+      ...existing,
+      deletedAt: nowIso,
+      updatedAt: nowIso,
+    });
   });
 }
 
@@ -313,22 +345,24 @@ export async function createList(
   input: { title: string; colorHex: string; iconName: string },
   now: Date = new Date()
 ): Promise<TaskList> {
-  const activeLists = await db.lists.filter((l) => !l.deletedAt).toArray();
-  const sortOrder =
-    activeLists.length === 0 ? 0 : Math.max(...activeLists.map((l) => l.sortOrder)) + 1;
+  return db.transaction('rw', db.lists, async () => {
+    const activeLists = await db.lists.filter((l) => !l.deletedAt).toArray();
+    const sortOrder =
+      activeLists.length === 0 ? 0 : Math.max(...activeLists.map((l) => l.sortOrder)) + 1;
 
-  const list: TaskList = {
-    id: crypto.randomUUID(),
-    title: input.title,
-    colorHex: input.colorHex,
-    iconName: input.iconName,
-    sortOrder,
-    isDefault: false,
-    updatedAt: now.toISOString(),
-  };
+    const list: TaskList = {
+      id: crypto.randomUUID(),
+      title: input.title,
+      colorHex: input.colorHex,
+      iconName: input.iconName,
+      sortOrder,
+      isDefault: false,
+      updatedAt: now.toISOString(),
+    };
 
-  await db.lists.put(list);
-  return list;
+    await db.lists.put(list);
+    return list;
+  });
 }
 
 export async function updateList(
@@ -336,20 +370,22 @@ export async function updateList(
   patch: Partial<TaskList>,
   now: Date = new Date()
 ): Promise<TaskList> {
-  const existing = await db.lists.get(id);
-  if (!existing) {
-    throw new Error(`List not found: ${id}`);
-  }
+  return db.transaction('rw', db.lists, async () => {
+    const existing = await db.lists.get(id);
+    if (!existing) {
+      throw new Error(`List not found: ${id}`);
+    }
 
-  const updated: TaskList = {
-    ...existing,
-    ...patch,
-    id: existing.id,
-    updatedAt: now.toISOString(),
-  };
+    const updated: TaskList = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      updatedAt: now.toISOString(),
+    };
 
-  await db.lists.put(updated);
-  return updated;
+    await db.lists.put(updated);
+    return updated;
+  });
 }
 
 export async function softDeleteList(listId: string, now: Date = new Date()): Promise<number> {

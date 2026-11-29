@@ -61,11 +61,21 @@ describe('RemindersEisenhowerDB', () => {
     const childAfter = await db.reminders.get(spawned!.id);
     expect(childAfter?.deletedAt).toBeTruthy();
 
-    // Edited spawned child is preserved when parent is unchecked
+    // Edited spawned child is preserved when parent is unchecked (title or other fields like quadrant/dueDate/alerts)
     const { spawned: spawned2 } = await toggleCompleteReminder(r.id, now);
     await updateReminder(spawned2!.id, { title: 'Uống thuốc + vitamin' }, now);
     await toggleCompleteReminder(r.id, now);
     expect((await db.reminders.get(spawned2!.id))?.deletedAt).toBeUndefined();
+
+    const { spawned: spawned3 } = await toggleCompleteReminder(r.id, now);
+    await moveReminderQuadrant(spawned3!.id, 'Q2', now);
+    await toggleCompleteReminder(r.id, now);
+    expect((await db.reminders.get(spawned3!.id))?.deletedAt).toBeUndefined();
+
+    const { spawned: spawned4 } = await toggleCompleteReminder(r.id, now);
+    await updateReminder(spawned4!.id, { dueDate: '2026-12-05T08:00:00+07:00', alertOffsets: [60, 0] }, now);
+    await toggleCompleteReminder(r.id, now);
+    expect((await db.reminders.get(spawned4!.id))?.deletedAt).toBeUndefined();
   });
 
   it('blocks deleting default list and soft-deletes custom list + its reminders', async () => {
@@ -140,5 +150,16 @@ describe('RemindersEisenhowerDB', () => {
     await setSetting('apiBaseUrl', 'https://example.workers.dev');
     expect(await getSetting('apiBaseUrl')).toBe('https://example.workers.dev');
     expect(await getSetting('missingKey')).toBeUndefined();
+  });
+
+  it('assigns distinct quadrantSortOrder values for concurrent createReminder calls', async () => {
+    await ensureSeedData();
+    const now = new Date('2026-11-29T10:00:00+07:00');
+    const [a, b, c] = await Promise.all([
+      createReminder({ title: 'A', isImportant: true, isUrgent: false }, now),
+      createReminder({ title: 'B', isImportant: true, isUrgent: false }, now),
+      createReminder({ title: 'C', isImportant: true, isUrgent: false }, now),
+    ]);
+    expect([a.quadrantSortOrder, b.quadrantSortOrder, c.quadrantSortOrder].sort()).toEqual([1, 2, 3]);
   });
 });

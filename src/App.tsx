@@ -20,6 +20,7 @@ import { filterToday } from './lib/domain';
 import {
   callSetupWebhook,
   fetchWorkerStatus,
+  pullRemoteReminders,
   syncNotesAndExcel,
   syncPendingReminders,
   type WorkerStatus,
@@ -92,7 +93,7 @@ export default function App() {
       return;
     }
 
-    await Promise.all([syncPendingReminders(), syncNotesAndExcel()]);
+    await Promise.all([syncPendingReminders(), pullRemoteReminders(), syncNotesAndExcel()]);
     let st = await fetchWorkerStatus();
     if (st.reachable && st.authOk && st.webhook?.matchesWorker === false) {
       await callSetupWebhook();

@@ -87,14 +87,13 @@ export function collectUnsyncedPayloads(reminders: Reminder[]): SyncPayloadItem[
 /** Pushes unsynced scheduled/previously-synced reminders to the Worker API and pulls remote reminders created via Zalo Bot. */
 export async function syncPendingReminders(
   fetchImpl: typeof fetch = fetch
-): Promise<{ synced: number; pulled?: number; skipped: boolean }> {
+): Promise<{ synced: number; skipped: boolean }> {
   const config = await getWorkerConfig();
   if (!config) {
-    return { synced: 0, pulled: 0, skipped: true };
+    return { synced: 0, skipped: true };
   }
 
   let synced = 0;
-  let pulled = 0;
 
   const allReminders = await db.reminders.toArray();
   const items = collectUnsyncedPayloads(allReminders);
@@ -128,11 +127,25 @@ export async function syncPendingReminders(
         synced = items.length;
       }
     } catch {
-      return { synced: 0, pulled: 0, skipped: false };
+      return { synced: 0, skipped: false };
     }
+  } else {
+    return { synced: 0, skipped: false };
   }
 
-  // Pull remote reminders (e.g., quick reminders created by messaging the Zalo Bot)
+  return { synced, skipped: false };
+}
+
+/** Pulls remote reminders (such as quick reminders created by messaging the Zalo Bot) into local Dexie. */
+export async function pullRemoteReminders(
+  fetchImpl: typeof fetch = fetch
+): Promise<{ pulled: number; skipped: boolean }> {
+  const config = await getWorkerConfig();
+  if (!config) {
+    return { pulled: 0, skipped: true };
+  }
+
+  let pulled = 0;
   try {
     const getRes = await fetchImpl(`${config.baseUrl}/api/reminders`, {
       headers: authHeaders(config.appSecret, false),
@@ -158,9 +171,9 @@ export async function syncPendingReminders(
               if (rem.deletedAt) continue;
               const flags = quadrantFlags(rem.quadrant ?? 'Q4');
               const validOffsets = Array.isArray(rem.alertOffsets)
-                ? (rem.alertOffsets.filter((o): o is AlertOffset =>
-                    o === 0 || o === 30 || o === 60
-                  ))
+                ? rem.alertOffsets.filter(
+                    (o): o is AlertOffset => o === 0 || o === 30 || o === 60
+                  )
                 : ([0] as AlertOffset[]);
 
               await db.reminders.put({
@@ -201,10 +214,10 @@ export async function syncPendingReminders(
       }
     }
   } catch {
-    // Ignore pull error if offline or mock fetch only mocked 1 response
+    // Ignore pull error when offline
   }
 
-  return { synced, pulled, skipped: false };
+  return { pulled, skipped: false };
 }
 
 /** Fetches current Worker + Zalo Bot diagnostics, caching successful responses offline. */

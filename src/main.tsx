@@ -1,7 +1,18 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import './index.css';
 import App from './App.tsx';
+
+// Tự động kích hoạt bản cập nhật Service Worker mới ngay lập tức trên điện thoại
+if (typeof window !== 'undefined') {
+  registerSW({
+    immediate: true,
+    onNeedRefresh() {
+      window.location.reload();
+    },
+  });
+}
 
 // Chặn cử chỉ chụm 2 ngón (pinch-to-zoom) và chạm đúp phóng to trên iOS Safari
 if (typeof document !== 'undefined') {

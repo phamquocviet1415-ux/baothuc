@@ -268,7 +268,20 @@ async function handleZaloWebhook(
   // Also detect natural quick-add messages that contain an explicit quadrant tag (!q1..!q4, !qt, !kc)
   const hasExplicitReminderTag = /(?:^|\s)!(?:q[1-4]|qt|kc)\b/i.test(text);
 
-  if (quickReminderMatch || (!lower.startsWith('/') && hasExplicitReminderTag)) {
+  // Also check if a plain Vietnamese message contains a recognizable date or time token (e.g. "Họp 15h mai")
+  const tentativeParse = !lower.startsWith('/')
+    ? parseVietnameseQuickAdd(text, new Date())
+    : null;
+  const hasNaturalDateTimeAndTitle = Boolean(
+    tentativeParse &&
+      tentativeParse.dueDate &&
+      tentativeParse.cleanTitle.trim().length >= 2
+  );
+
+  if (
+    quickReminderMatch ||
+    (!lower.startsWith('/') && (hasExplicitReminderTag || hasNaturalDateTimeAndTitle))
+  ) {
     const rawReminderInput = quickReminderMatch ? quickReminderMatch[1].trim() : text.trim();
     const now = new Date();
     const nowIso = now.toISOString();

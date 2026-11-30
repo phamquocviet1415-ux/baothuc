@@ -50,6 +50,7 @@ export default function App() {
   );
   const [isConfigured, setIsConfigured] = useState<boolean>(false);
   const [workerStatus, setWorkerStatus] = useState<WorkerStatus | null>(null);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
   const [quickAddState, setQuickAddState] = useState<{
     isOpen: boolean;
@@ -93,13 +94,18 @@ export default function App() {
       return;
     }
 
-    await Promise.all([syncPendingReminders(), pullRemoteReminders(), syncNotesAndExcel()]);
-    let st = await fetchWorkerStatus();
-    if (st.reachable && st.authOk && st.webhook?.matchesWorker === false) {
-      await callSetupWebhook();
-      st = await fetchWorkerStatus();
+    setIsSyncing(true);
+    try {
+      await Promise.all([syncPendingReminders(), pullRemoteReminders(), syncNotesAndExcel()]);
+      let st = await fetchWorkerStatus();
+      if (st.reachable && st.authOk && st.webhook?.matchesWorker === false) {
+        await callSetupWebhook();
+        st = await fetchWorkerStatus();
+      }
+      setWorkerStatus(st);
+    } finally {
+      setIsSyncing(false);
     }
-    setWorkerStatus(st);
   }, []);
 
   useEffect(() => {
@@ -107,6 +113,10 @@ export default function App() {
       refreshConfigAndStatus();
     });
   }, [refreshConfigAndStatus]);
+
+  useEffect(() => {
+    refreshConfigAndStatus();
+  }, [activeTab, refreshConfigAndStatus]);
 
   useEffect(() => {
     function handleOnline() {
@@ -130,7 +140,7 @@ export default function App() {
       if (navigator.onLine) {
         refreshConfigAndStatus();
       }
-    }, 60_000);
+    }, 10_000);
 
     return () => {
       window.removeEventListener('online', handleOnline);
@@ -227,6 +237,8 @@ export default function App() {
         isOnline={isOnline}
         isConfigured={isConfigured}
         status={workerStatus}
+        isSyncing={isSyncing}
+        onSyncNow={refreshConfigAndStatus}
         onOpenSettings={() => setIsSettingsOpen(true)}
       />
 

@@ -1,4 +1,4 @@
-import { Settings } from 'lucide-react';
+import { RefreshCw, Settings } from 'lucide-react';
 import type { WorkerStatus } from '../lib/sync';
 
 export interface HeaderProps {
@@ -6,6 +6,8 @@ export interface HeaderProps {
   isOnline: boolean;
   isConfigured: boolean;
   status: WorkerStatus | null;
+  isSyncing?: boolean;
+  onSyncNow?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -79,6 +81,8 @@ export function Header({
   isOnline,
   isConfigured,
   status,
+  isSyncing,
+  onSyncNow,
   onOpenSettings,
 }: HeaderProps) {
   const badge = computeZaloBadge(isOnline, isConfigured, status);
@@ -89,7 +93,20 @@ export function Header({
         {title}
       </h1>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5">
+        {onSyncNow && (
+          <button
+            type="button"
+            onClick={onSyncNow}
+            disabled={isSyncing}
+            title="Đồng bộ dữ liệu từ Zalo Bot ngay"
+            aria-label="Đồng bộ dữ liệu từ Zalo Bot ngay"
+            className="h-11 w-11 rounded-full inline-flex items-center justify-center text-teal-600 dark:text-teal-400 hover:bg-teal-500/10 active:scale-95 transition"
+          >
+            <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onOpenSettings}

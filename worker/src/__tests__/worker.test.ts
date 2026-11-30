@@ -573,12 +573,13 @@ describe('Worker webhook, API & cron dispatcher', () => {
     expect(getRes.status).toBe(200);
     const body = (await getRes.json()) as {
       ok: boolean;
-      items: Array<{ title: string; quadrant: string; dueAt: string | null }>;
+      items: Array<{ title: string; quadrant: string; dueAt: string | null; alertOffsets: number[] }>;
     };
     expect(body.ok).toBe(true);
     expect(body.items).toHaveLength(1);
     expect(body.items[0].title).toBe('Họp khách hàng');
     expect(body.items[0].quadrant).toBe('Q1');
     expect(body.items[0].dueAt).toBeTruthy();
+    expect(body.items[0].alertOffsets.sort((a, b) => a - b)).toEqual([0, 30, 60]);
   });
 });

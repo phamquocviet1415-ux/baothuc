@@ -293,7 +293,7 @@ async function handleZaloWebhook(
       parsed.isUrgent ?? (parsed.dueDate ? shouldAutoUrgent(parsed.dueDate, now) : false);
     const quadrant: Quadrant = parsed.quadrant ?? getQuadrant({ isImportant, isUrgent });
     const dueAt = parsed.dueDate ? computeDueAtIso(parsed.dueDate, parsed.hasTime) : null;
-    const alertOffsets = dueAt ? [0] : [];
+    const alertOffsets = dueAt ? [60, 30, 0] : [];
     const id = crypto.randomUUID();
 
     await upsertReminderBatch(
@@ -325,7 +325,8 @@ async function handleZaloWebhook(
     const lines = [`✅ Đã tạo lời nhắc & đồng bộ lên App:`, `📌 ${title}`, `• Ô ma trận: ${qLabel}`];
     if (dueAt) {
       lines.push(
-        `• Thời gian nhắc Zalo: ${formatVnShort(dueAt)}${parsed.hasTime ? '' : ' (cả ngày - 08:00)'}`
+        `• Thời gian hẹn: ${formatVnShort(dueAt)}${parsed.hasTime ? '' : ' (cả ngày - 08:00)'}`,
+        `• Nhắc Zalo: Trước 1 giờ, Trước 30 phút, Đúng giờ`
       );
     } else {
       lines.push('• Chưa đặt giờ nhắc (đã lưu vào danh sách việc trên App)');
@@ -459,14 +460,12 @@ async function handleApiRoute(
         .filter((r) => !r.id.startsWith('test-'))
         .map(async (r) => {
           const alerts = await store.listAlertsForReminder(r.id);
-          const alertOffsets = alerts
-            .filter((a) => a.status !== 'skipped')
-            .map((a) => a.offset_min);
+          const alertOffsets = alerts.map((a) => a.offset_min);
           return {
             id: r.id,
             title: r.title,
             dueAt: r.due_at,
-            alertOffsets: alertOffsets.length > 0 ? alertOffsets : r.due_at ? [0] : [],
+            alertOffsets: alertOffsets.length > 0 ? alertOffsets : r.due_at ? [60, 30, 0] : [],
             quadrant: r.quadrant,
             isCompleted: r.is_completed !== 0,
             deletedAt: r.deleted_at,

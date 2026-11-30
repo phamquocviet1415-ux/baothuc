@@ -205,7 +205,7 @@ export function NotesScreen({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 max-w-lg mx-auto w-full">
+    <div className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 space-y-4 max-w-lg mx-auto w-full">
       {/* Zalo Bot Guide Banner */}
       <div className="p-3.5 rounded-2xl bg-teal-500/10 border border-teal-500/30 space-y-1.5">
         <div className="flex items-center justify-between gap-2">

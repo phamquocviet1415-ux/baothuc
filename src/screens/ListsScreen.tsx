@@ -181,7 +181,7 @@ export function ListsScreen({
       : undefined;
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5 max-w-lg mx-auto w-full">
+    <div className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 space-y-5 max-w-lg mx-auto w-full">
       {/* Smart Lists Grid */}
       <div className="grid grid-cols-3 gap-2.5">
         <button

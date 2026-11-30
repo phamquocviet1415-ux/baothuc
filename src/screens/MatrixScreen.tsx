@@ -160,7 +160,7 @@ export function MatrixScreen({
               <section
                 key={q.key}
                 aria-label={q.title}
-                className="w-full shrink-0 h-full overflow-y-auto px-4 pt-2 pb-6 space-y-2.5"
+                className="w-full shrink-0 h-full overflow-y-auto overflow-x-hidden px-4 pt-2 pb-6 space-y-2.5"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">

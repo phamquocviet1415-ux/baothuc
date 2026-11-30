@@ -40,7 +40,7 @@ export function TodayScreen({
   );
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 max-w-lg mx-auto w-full">
+    <div className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 space-y-4 max-w-lg mx-auto w-full">
       {!isWorkerConfigured && (
         <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex items-center justify-between gap-3">
           <div className="flex items-start gap-2.5 min-w-0">

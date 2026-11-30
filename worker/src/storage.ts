@@ -18,6 +18,7 @@ const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 export interface WorkerStore {
   getReminder(id: string): Promise<ReminderRow | null>;
   upsertReminderRow(row: ReminderRow): Promise<void>;
+  listReminders(): Promise<ReminderRow[]>;
   listAlertsForReminder(reminderId: string): Promise<AlertRow[]>;
   getAlert(alertId: string): Promise<AlertRow | null>;
   upsertAlertRow(row: AlertRow): Promise<void>;
@@ -257,6 +258,12 @@ export function createInMemoryWorkerStore(): WorkerStore {
       reminders.set(row.id, { ...row });
     },
 
+    async listReminders() {
+      return Array.from(reminders.values())
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+        .map((r) => ({ ...r }));
+    },
+
     async listAlertsForReminder(reminderId) {
       return Array.from(alerts.values())
         .filter((a) => a.reminder_id === reminderId)
@@ -476,6 +483,15 @@ export function createD1WorkerStore(db: D1DatabaseLike): WorkerStore {
         )
         .bind(id)
         .first<ReminderRow>();
+    },
+
+    async listReminders() {
+      const res = await db
+        .prepare(
+          'SELECT id, title, due_at, quadrant, is_completed, deleted_at, updated_at FROM reminders ORDER BY updated_at DESC LIMIT 300'
+        )
+        .all<ReminderRow>();
+      return res.results;
     },
 
     async upsertReminderRow(row) {

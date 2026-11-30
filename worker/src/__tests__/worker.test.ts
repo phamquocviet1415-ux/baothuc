@@ -527,4 +527,58 @@ describe('Worker webhook, API & cron dispatcher', () => {
     );
     expect(sentMessages[0]).toContain('250000');
   });
+
+  it('creates quick reminder from Zalo chat (/nhac or nhắc:) and exposes it via GET /api/reminders', async () => {
+    const store = createInMemoryWorkerStore();
+    await store.setSetting('chat_id', 'chat-1');
+
+    const sentMessages: string[] = [];
+    const fakeFetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.body) {
+        const parsed = JSON.parse(String(init.body)) as { text?: string };
+        if (parsed.text) sentMessages.push(parsed.text);
+      }
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 'm1' } }), { status: 200 });
+    });
+
+    const webhookRes = await handleRequest(
+      new Request('https://w.dev/zalo/webhook', {
+        method: 'POST',
+        headers: { 'X-Bot-Api-Secret-Token': 'webhook-secret-123' },
+        body: JSON.stringify({
+          message: {
+            chat: { id: 'chat-1' },
+            text: '/nhac Họp khách hàng 15h ngày mai !q1',
+          },
+        }),
+      }),
+      ENV,
+      store,
+      fakeFetch as unknown as typeof fetch
+    );
+    expect(webhookRes.status).toBe(200);
+    expect(sentMessages[0]).toContain('Đã tạo lời nhắc & đồng bộ lên App');
+    expect(sentMessages[0]).toContain('Họp khách hàng');
+    expect(sentMessages[0]).toContain('Q1 Làm ngay');
+
+    // GET /api/reminders returns the newly created reminder for PWA sync
+    const getRes = await handleRequest(
+      new Request('https://w.dev/api/reminders', {
+        method: 'GET',
+        headers: AUTH_HEADERS,
+      }),
+      ENV,
+      store
+    );
+    expect(getRes.status).toBe(200);
+    const body = (await getRes.json()) as {
+      ok: boolean;
+      items: Array<{ title: string; quadrant: string; dueAt: string | null }>;
+    };
+    expect(body.ok).toBe(true);
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0].title).toBe('Họp khách hàng');
+    expect(body.items[0].quadrant).toBe('Q1');
+    expect(body.items[0].dueAt).toBeTruthy();
+  });
 });

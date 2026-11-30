@@ -5,8 +5,10 @@ import {
   upsertReminderBatch,
   type WorkerStore,
 } from './storage';
-import type { NoteSyncPayloadItem, SyncPayloadItem, WorkerEnv } from './types';
+import type { NoteSyncPayloadItem, Quadrant, SyncPayloadItem, WorkerEnv } from './types';
 import { callZaloApi, classifyZaloError, formatAlertMessage } from './zalo';
+import { parseVietnameseQuickAdd } from '../../src/lib/vnParser';
+import { computeDueAtIso, getQuadrant, shouldAutoUrgent } from '../../src/lib/domain';
 import * as XLSX from 'xlsx';
 
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -257,7 +259,73 @@ async function handleZaloWebhook(
 
   const lower = text.toLowerCase();
   let replyText =
-    '💡 Lệnh hỗ trợ:\n• Gõ từ khóa bất kỳ để tra cứu Excel & Ghi chú\n• Gửi trực tiếp file .xlsx/.csv vào chat để nạp dữ liệu\n• /files hoặc /ghichu (xem danh sách đã lưu)\n• /note <nội dung> (tạo ghi chú nhanh)\n• /status (xem lịch nhắc), /test (kiểm tra kết nối)';
+    '💡 Lệnh hỗ trợ:\n• /nhac <nội dung> (hoặc "nhắc: <nội dung>") để tạo lời nhắc đồng bộ lên App (vd: /nhac Họp nhóm 15h mai !q1)\n• Gõ từ khóa bất kỳ để tra cứu Excel & Ghi chú\n• Gửi trực tiếp file .xlsx/.csv vào chat để nạp dữ liệu\n• /files hoặc /ghichu (xem danh sách đã lưu)\n• /note <nội dung> (tạo ghi chú nhanh)\n• /status (xem lịch nhắc), /test (kiểm tra kết nối)';
+
+  const quickReminderMatch = text.match(
+    /^(?:\/nhac|\/remind|\/add|\/todo|nhắc(?:\s+tôi)?\s*:?|nhac(?:\s+toi)?\s*:?|\+)\s+(.+)$/i
+  );
+
+  // Also detect natural quick-add messages that contain an explicit quadrant tag (!q1..!q4, !qt, !kc)
+  const hasExplicitReminderTag = /(?:^|\s)!(?:q[1-4]|qt|kc)\b/i.test(text);
+
+  if (quickReminderMatch || (!lower.startsWith('/') && hasExplicitReminderTag)) {
+    const rawReminderInput = quickReminderMatch ? quickReminderMatch[1].trim() : text.trim();
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const parsed = parseVietnameseQuickAdd(rawReminderInput, now);
+    const title = parsed.cleanTitle.trim() || rawReminderInput;
+
+    const isImportant = parsed.isImportant ?? false;
+    const isUrgent =
+      parsed.isUrgent ?? (parsed.dueDate ? shouldAutoUrgent(parsed.dueDate, now) : false);
+    const quadrant: Quadrant = parsed.quadrant ?? getQuadrant({ isImportant, isUrgent });
+    const dueAt = parsed.dueDate ? computeDueAtIso(parsed.dueDate, parsed.hasTime) : null;
+    const alertOffsets = dueAt ? [0] : [];
+    const id = crypto.randomUUID();
+
+    await upsertReminderBatch(
+      store,
+      [
+        {
+          id,
+          title,
+          dueAt,
+          alertOffsets,
+          quadrant,
+          isCompleted: false,
+          deletedAt: null,
+          updatedAt: nowIso,
+        },
+      ],
+      nowIso
+    );
+
+    const qLabel =
+      quadrant === 'Q1'
+        ? '🔥 Q1 Làm ngay'
+        : quadrant === 'Q2'
+          ? '📅 Q2 Lên lịch'
+          : quadrant === 'Q3'
+            ? '👥 Q3 Ủy quyền'
+            : '⏩ Q4 Để sau';
+
+    const lines = [`✅ Đã tạo lời nhắc & đồng bộ lên App:`, `📌 ${title}`, `• Ô ma trận: ${qLabel}`];
+    if (dueAt) {
+      lines.push(
+        `• Thời gian nhắc Zalo: ${formatVnShort(dueAt)}${parsed.hasTime ? '' : ' (cả ngày - 08:00)'}`
+      );
+    } else {
+      lines.push('• Chưa đặt giờ nhắc (đã lưu vào danh sách việc trên App)');
+    }
+    replyText = lines.join('\n');
+    await callZaloApi(
+      env.ZALO_BOT_TOKEN,
+      'sendMessage',
+      { chat_id: chatId, text: replyText },
+      fetchImpl
+    );
+    return jsonResponse({ ok: true, reminderCreated: true, id }, 200, env);
+  }
 
   if (lower.startsWith('/status')) {
     const [diag, upcoming] = await Promise.all([
@@ -369,6 +437,31 @@ async function handleApiRoute(
     }
     const upserted = await upsertReminderBatch(store, items, new Date().toISOString());
     return jsonResponse({ ok: true, upserted }, 200, env);
+  }
+
+  if (req.method === 'GET' && pathname === '/api/reminders') {
+    const rows = await store.listReminders();
+    const items = await Promise.all(
+      rows
+        .filter((r) => !r.id.startsWith('test-'))
+        .map(async (r) => {
+          const alerts = await store.listAlertsForReminder(r.id);
+          const alertOffsets = alerts
+            .filter((a) => a.status !== 'skipped')
+            .map((a) => a.offset_min);
+          return {
+            id: r.id,
+            title: r.title,
+            dueAt: r.due_at,
+            alertOffsets: alertOffsets.length > 0 ? alertOffsets : r.due_at ? [0] : [],
+            quadrant: r.quadrant,
+            isCompleted: r.is_completed !== 0,
+            deletedAt: r.deleted_at,
+            updatedAt: r.updated_at,
+          };
+        })
+    );
+    return jsonResponse({ ok: true, items }, 200, env);
   }
 
   if (req.method === 'PUT' && pathname === '/api/notes') {

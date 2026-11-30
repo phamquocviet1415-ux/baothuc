@@ -82,6 +82,12 @@ export function TodayScreen({
         </button>
       </div>
 
+      <p className="text-[11px] text-slate-600 dark:text-slate-300 bg-teal-500/10 border border-teal-500/25 px-3 py-2 rounded-xl leading-relaxed">
+        💬 <strong>Tạo lời nhắc nhanh từ Zalo:</strong> Nhắn{' '}
+        <code>/nhac Họp nhóm 15h hôm nay !q1</code> hoặc <code>nhắc: Gọi khách 9h mai</code> cho Bot
+        Zalo để tự lên lịch &amp; đồng bộ về App.
+      </p>
+
       {dueTodayOrOverdue.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 p-8 text-center space-y-2">
           <Sparkles className="w-8 h-8 text-teal-500 mx-auto" />

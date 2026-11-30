@@ -17,16 +17,26 @@ body,
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Ẩn hoàn toàn thanh cuộn (scrollbar) bên phải và bên dưới ở mọi khung cuộn nhưng vẫn cho phép cuộn lên xuống mượt */
-* {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+/* Ẩn hoàn toàn thanh cuộn (scrollbar) bên phải và bên dưới ở mọi phần tử nhưng vẫn cho phép cuộn lên xuống mượt */
+html,
+body,
+#root,
+*,
+*::before,
+*::after {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
 }
 
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+#root::-webkit-scrollbar,
 *::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background: transparent !important;
+  -webkit-appearance: none !important;
 }
 
 /* Chống iOS Safari tự phóng to khi chạm vào ô nhập liệu (yêu cầu font-size >= 16px) */

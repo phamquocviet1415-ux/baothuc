@@ -32,6 +32,17 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    chunkSizeWarningLimit: 1000,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          xlsx: ['xlsx'],
+          vendor: ['react', 'react-dom', 'dexie', 'dexie-react-hooks', 'lucide-react'],
+        },
+      },
+    },
+  },
   test: {
     environment: 'node',
     setupFiles: ['./src/test/setup.ts'],

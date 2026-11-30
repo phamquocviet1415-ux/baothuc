@@ -231,11 +231,11 @@ export function SettingsModal({
       role="dialog"
       aria-modal="true"
       aria-label="Cài đặt Kết nối Zalo Bot"
-      className="fixed inset-0 z-50 flex flex-col justify-end sm:justify-center bg-slate-950/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex flex-col justify-end sm:justify-center overflow-hidden bg-slate-950/60 backdrop-blur-sm"
     >
       <div className="fixed inset-0" onClick={onClose} />
 
-      <div className="relative z-10 w-full max-w-lg mx-auto max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl space-y-5">
+      <div className="relative z-10 w-full max-w-lg mx-auto max-h-[90dvh] overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl space-y-5">
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
           <div>
             <h2 className="text-base font-bold">Cài đặt › Kết nối Zalo Bot</h2>

@@ -189,13 +189,13 @@ export function ReminderDetailSheet({
       role="dialog"
       aria-modal="true"
       aria-label="Chi tiết lời nhắc"
-      className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/50 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex flex-col justify-end overflow-hidden bg-slate-950/50 backdrop-blur-sm"
     >
       <div className="fixed inset-0" onClick={onClose} />
 
       <form
         onSubmit={handleSubmit}
-        className="relative z-10 w-full max-w-lg mx-auto max-h-[90dvh] overflow-y-auto rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-4"
+        className="relative z-10 w-full max-w-lg mx-auto max-h-[88dvh] overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3.5"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold">Chi tiết & Chỉnh sửa</h2>

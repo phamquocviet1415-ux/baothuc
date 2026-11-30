@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Bell, Flame, Trash2, X } from 'lucide-react';
+import {
+  Bell,
+  CalendarDays,
+  FastForward,
+  Flame,
+  Trash2,
+  Users,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
 import {
   getQuadrant,
   quadrantFlags,
@@ -28,11 +37,36 @@ const ALERT_OPTIONS: Array<{ offset: AlertOffset; label: string }> = [
   { offset: 0, label: 'Đúng giờ' },
 ];
 
-const QUADRANT_OPTIONS: Array<{ key: Quadrant; label: string; colorClass: string }> = [
-  { key: 'Q1', label: 'Q1 Làm ngay', colorClass: 'bg-red-600 text-white border-red-600' },
-  { key: 'Q2', label: 'Q2 Lên lịch', colorClass: 'bg-blue-600 text-white border-blue-600' },
-  { key: 'Q3', label: 'Q3 Ủy quyền', colorClass: 'bg-amber-500 text-white border-amber-500' },
-  { key: 'Q4', label: 'Q4 Để sau', colorClass: 'bg-slate-600 text-white border-slate-600' },
+const QUADRANT_OPTIONS: Array<{
+  key: Quadrant;
+  label: string;
+  Icon: LucideIcon;
+  colorClass: string;
+}> = [
+  {
+    key: 'Q1',
+    label: 'Q1 Làm ngay',
+    Icon: Flame,
+    colorClass: 'bg-red-600 text-white border-red-600',
+  },
+  {
+    key: 'Q2',
+    label: 'Q2 Lên lịch',
+    Icon: CalendarDays,
+    colorClass: 'bg-blue-600 text-white border-blue-600',
+  },
+  {
+    key: 'Q3',
+    label: 'Q3 Ủy quyền',
+    Icon: Users,
+    colorClass: 'bg-amber-500 text-white border-amber-500',
+  },
+  {
+    key: 'Q4',
+    label: 'Q4 Để sau',
+    Icon: FastForward,
+    colorClass: 'bg-slate-600 text-white border-slate-600',
+  },
 ];
 
 function extractVnTimeInput(iso: string): string {
@@ -207,13 +241,14 @@ export function ReminderDetailSheet({
                   type="button"
                   onClick={() => handleSelectQuadrant(opt.key)}
                   aria-pressed={active}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold border transition ${
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold border transition inline-flex items-center justify-center gap-1.5 ${
                     active
                       ? opt.colorClass
                       : 'bg-slate-100 dark:bg-slate-800 border-transparent text-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  {opt.label}
+                  <opt.Icon className="w-4 h-4 shrink-0" />
+                  <span>{opt.label}</span>
                 </button>
               );
             })}

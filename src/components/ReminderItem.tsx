@@ -1,4 +1,14 @@
-import { Bell, Calendar, Check, Repeat } from 'lucide-react';
+import {
+  Bell,
+  Calendar,
+  CalendarDays,
+  Check,
+  FastForward,
+  Flame,
+  Repeat,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
 import { computeDueAtIso, getQuadrant, toVnDateKey } from '../lib/domain';
 import type { AlertOffset, Quadrant, Reminder, RRuleFreq } from '../types/models';
 
@@ -23,35 +33,44 @@ const OFFSET_SHORT: Record<AlertOffset, string> = {
   60: '-1g',
 };
 
-const QUADRANT_DOTS: Array<{
+const QUADRANT_ICONS: Array<{
   quadrant: Quadrant;
   label: string;
-  colorHex: string;
-  activeRing: string;
+  Icon: LucideIcon;
+  activeClass: string;
+  inactiveClass: string;
 }> = [
   {
     quadrant: 'Q1',
     label: 'Chuyển sang Q1 Làm ngay',
-    colorHex: '#ef4444',
-    activeRing: 'ring-2 ring-red-500 ring-offset-2 dark:ring-offset-slate-900',
+    Icon: Flame,
+    activeClass:
+      'bg-red-500/15 text-red-600 dark:text-red-400 ring-1 ring-red-500/50 scale-105',
+    inactiveClass: 'text-slate-400 dark:text-slate-500 hover:text-red-500',
   },
   {
     quadrant: 'Q2',
     label: 'Chuyển sang Q2 Lên lịch',
-    colorHex: '#2563eb',
-    activeRing: 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-900',
+    Icon: CalendarDays,
+    activeClass:
+      'bg-blue-500/15 text-blue-600 dark:text-blue-400 ring-1 ring-blue-500/50 scale-105',
+    inactiveClass: 'text-slate-400 dark:text-slate-500 hover:text-blue-500',
   },
   {
     quadrant: 'Q3',
     label: 'Chuyển sang Q3 Ủy quyền',
-    colorHex: '#f59e0b',
-    activeRing: 'ring-2 ring-amber-500 ring-offset-2 dark:ring-offset-slate-900',
+    Icon: Users,
+    activeClass:
+      'bg-amber-500/15 text-amber-600 dark:text-amber-400 ring-1 ring-amber-500/50 scale-105',
+    inactiveClass: 'text-slate-400 dark:text-slate-500 hover:text-amber-500',
   },
   {
     quadrant: 'Q4',
     label: 'Chuyển sang Q4 Để sau',
-    colorHex: '#64748b',
-    activeRing: 'ring-2 ring-slate-500 ring-offset-2 dark:ring-offset-slate-900',
+    Icon: FastForward,
+    activeClass:
+      'bg-slate-500/15 text-slate-700 dark:text-slate-200 ring-1 ring-slate-500/50 scale-105',
+    inactiveClass: 'text-slate-400 dark:text-slate-500 hover:text-slate-600',
   },
 ];
 
@@ -219,28 +238,26 @@ export function ReminderItem({
 
           {!reminder.isCompleted && (
             <div
-              className="shrink-0 flex items-center -mr-1.5 ml-auto"
+              className="shrink-0 flex items-center gap-0.5 -mr-1 ml-auto"
               aria-label="Đổi nhanh ô ma trận"
             >
-              {QUADRANT_DOTS.map((dot) => {
-                const isCurrent = quadrant === dot.quadrant;
+              {QUADRANT_ICONS.map(({ quadrant: qKey, label, Icon, activeClass, inactiveClass }) => {
+                const isCurrent = quadrant === qKey;
                 return (
                   <button
-                    key={dot.quadrant}
+                    key={qKey}
                     type="button"
                     onClick={() => {
-                      if (!isCurrent) onMoveQuadrant(reminder.id, dot.quadrant);
+                      if (!isCurrent) onMoveQuadrant(reminder.id, qKey);
                     }}
-                    aria-label={dot.label}
+                    aria-label={label}
                     aria-pressed={isCurrent}
-                    className="h-9 w-9 inline-flex items-center justify-center rounded-lg active:scale-90 transition"
+                    title={label}
+                    className={`h-8 w-8 inline-flex items-center justify-center rounded-lg active:scale-90 transition ${
+                      isCurrent ? activeClass : inactiveClass
+                    }`}
                   >
-                    <span
-                      className={`w-3.5 h-3.5 rounded-full transition-transform ${
-                        isCurrent ? `${dot.activeRing} scale-110` : 'opacity-45 hover:opacity-90'
-                      }`}
-                      style={{ backgroundColor: dot.colorHex }}
-                    />
+                    <Icon className="w-4 h-4" />
                   </button>
                 );
               })}

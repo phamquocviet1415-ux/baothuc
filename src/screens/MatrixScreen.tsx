@@ -1,5 +1,12 @@
 import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import {
+  CalendarDays,
+  FastForward,
+  Flame,
+  Plus,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
 import { getQuadrant } from '../lib/domain';
 import type { Quadrant, Reminder, TaskList } from '../types/models';
 import { ReminderItem } from '../components/ReminderItem';
@@ -17,7 +24,8 @@ interface QuadrantMeta {
   key: Quadrant;
   title: string;
   subtitle: string;
-  dotColor: string;
+  Icon: LucideIcon;
+  iconColorClass: string;
   cardClass: string;
   activeCardClass: string;
   badgeClass: string;
@@ -28,7 +36,8 @@ const QUADRANTS: QuadrantMeta[] = [
     key: 'Q1',
     title: 'Q1 - Làm ngay',
     subtitle: 'Quan trọng & Khẩn cấp',
-    dotColor: '#ef4444',
+    Icon: Flame,
+    iconColorClass: 'text-red-500',
     cardClass:
       'bg-red-500/5 border-red-500/25 text-red-700 dark:text-red-300 hover:bg-red-500/10',
     activeCardClass:
@@ -39,7 +48,8 @@ const QUADRANTS: QuadrantMeta[] = [
     key: 'Q2',
     title: 'Q2 - Lên lịch',
     subtitle: 'Quan trọng & Không khẩn cấp',
-    dotColor: '#2563eb',
+    Icon: CalendarDays,
+    iconColorClass: 'text-blue-600 dark:text-blue-400',
     cardClass:
       'bg-blue-500/5 border-blue-500/25 text-blue-700 dark:text-blue-300 hover:bg-blue-500/10',
     activeCardClass:
@@ -50,7 +60,8 @@ const QUADRANTS: QuadrantMeta[] = [
     key: 'Q3',
     title: 'Q3 - Ủy quyền',
     subtitle: 'Không quan trọng & Khẩn cấp',
-    dotColor: '#f59e0b',
+    Icon: Users,
+    iconColorClass: 'text-amber-500',
     cardClass:
       'bg-amber-500/5 border-amber-500/25 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10',
     activeCardClass:
@@ -61,7 +72,8 @@ const QUADRANTS: QuadrantMeta[] = [
     key: 'Q4',
     title: 'Q4 - Để sau',
     subtitle: 'Không quan trọng & Không khẩn cấp',
-    dotColor: '#64748b',
+    Icon: FastForward,
+    iconColorClass: 'text-slate-500 dark:text-slate-400',
     cardClass:
       'bg-slate-500/5 border-slate-500/25 text-slate-700 dark:text-slate-300 hover:bg-slate-500/10',
     activeCardClass:
@@ -120,10 +132,7 @@ export function MatrixScreen({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-sm font-bold">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: q.dotColor }}
-                    />
+                    <q.Icon className={`w-4 h-4 shrink-0 ${q.iconColorClass}`} />
                     <span>{q.title}</span>
                   </span>
                   <span
@@ -155,10 +164,7 @@ export function MatrixScreen({
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full"
-                      style={{ backgroundColor: q.dotColor }}
-                    />
+                    <q.Icon className={`w-4 h-4 ${q.iconColorClass}`} />
                     <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">
                       {q.title} ({items.length})
                     </h2>

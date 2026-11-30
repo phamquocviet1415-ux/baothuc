@@ -1,6 +1,6 @@
 import { db, getSetting, setSetting } from '../db/db';
 import { computeDueAtIso, getQuadrant } from './domain';
-import type { Quadrant, Reminder } from '../types/models';
+import type { NoteDocument, Quadrant, Reminder } from '../types/models';
 
 export interface SyncPayloadItem {
   id: string;
@@ -289,4 +289,125 @@ export function callUpdateRemoteSettings(
   error?: string;
 }> {
   return callWorkerJson('/api/settings', 'PUT', fetchImpl, patch);
+}
+
+export interface NoteSyncPayloadItem {
+  id: string;
+  kind: 'note' | 'excel';
+  title: string;
+  content: string;
+  fileName?: string | null;
+  headers: string[];
+  rows: Array<Record<string, string>>;
+  rowCount: number;
+  source?: 'app' | 'zalo';
+  deletedAt: string | null;
+  updatedAt: string;
+}
+
+/**
+ * Bidirectional sync for Notes & Excel documents between local Dexie and the Worker D1 database.
+ * - Pushes any local notes where `!syncedAt || updatedAt > syncedAt`.
+ * - Pulls remote notes (including Excel files & `/note` entries uploaded directly via Zalo chat).
+ */
+export async function syncNotesAndExcel(
+  fetchImpl: typeof fetch = fetch
+): Promise<{ pushed: number; pulled: number; skipped: boolean }> {
+  const config = await getWorkerConfig();
+  if (!config) {
+    return { pushed: 0, pulled: 0, skipped: true };
+  }
+
+  let pushed = 0;
+  let pulled = 0;
+
+  // 1. Push unsynced local notes
+  const allLocal = await db.notes.toArray();
+  const unsynced = allLocal.filter((n) => !n.syncedAt || n.updatedAt > n.syncedAt);
+
+  if (unsynced.length > 0) {
+    const items: NoteSyncPayloadItem[] = unsynced.map((n) => ({
+      id: n.id,
+      kind: n.kind,
+      title: n.title,
+      content: n.content,
+      fileName: n.fileName ?? null,
+      headers: n.headers ?? [],
+      rows: n.rows ?? [],
+      rowCount: n.rowCount ?? (n.rows?.length ?? 0),
+      source: n.source ?? 'app',
+      deletedAt: n.deletedAt ?? null,
+      updatedAt: n.updatedAt,
+    }));
+
+    try {
+      const putRes = await fetchImpl(`${config.baseUrl}/api/notes`, {
+        method: 'PUT',
+        headers: authHeaders(config.appSecret, true),
+        body: JSON.stringify({ items }),
+      });
+
+      if (putRes.ok) {
+        await db.transaction('rw', db.notes, async () => {
+          const currentRows = await db.notes.bulkGet(items.map((i) => i.id));
+          const toUpdate: NoteDocument[] = [];
+          for (let i = 0; i < items.length; i++) {
+            const cur = currentRows[i];
+            const sent = items[i];
+            if (cur && cur.updatedAt === sent.updatedAt) {
+              toUpdate.push({ ...cur, syncedAt: sent.updatedAt });
+            }
+          }
+          if (toUpdate.length > 0) {
+            await db.notes.bulkPut(toUpdate);
+          }
+        });
+        pushed = items.length;
+      }
+    } catch {
+      // Ignore network failure during push
+    }
+  }
+
+  // 2. Pull remote notes (e.g., Excel files or /note created via Zalo chat)
+  try {
+    const getRes = await fetchImpl(`${config.baseUrl}/api/notes`, {
+      headers: authHeaders(config.appSecret, false),
+    });
+    if (getRes.ok) {
+      const body = (await getRes.json()) as {
+        ok?: boolean;
+        items?: NoteSyncPayloadItem[];
+      };
+      const remoteItems = Array.isArray(body?.items) ? body.items : [];
+      if (remoteItems.length > 0) {
+        await db.transaction('rw', db.notes, async () => {
+          for (const rem of remoteItems) {
+            const local = await db.notes.get(rem.id);
+            if (!local || rem.updatedAt > local.updatedAt) {
+              await db.notes.put({
+                id: rem.id,
+                kind: rem.kind === 'excel' ? 'excel' : 'note',
+                title: rem.title,
+                content: rem.content ?? '',
+                fileName: rem.fileName ?? undefined,
+                headers: Array.isArray(rem.headers) ? rem.headers : [],
+                rows: Array.isArray(rem.rows) ? rem.rows : [],
+                rowCount: typeof rem.rowCount === 'number' ? rem.rowCount : 0,
+                source: rem.source ?? 'zalo',
+                syncedAt: rem.updatedAt,
+                updatedAt: rem.updatedAt,
+                deletedAt: rem.deletedAt ?? undefined,
+              });
+              pulled += 1;
+            }
+          }
+        });
+      }
+    }
+  } catch {
+    // Ignore network failure during pull
+  }
+
+  return { pushed, pulled, skipped: false };
 }

@@ -4,6 +4,8 @@ import type {
   AlertStatus,
   D1DatabaseLike,
   DiagnosticsSummary,
+  NoteRow,
+  NoteSyncPayloadItem,
   ReminderRow,
   SyncPayloadItem,
   TodayReminderSummary,
@@ -46,6 +48,10 @@ export interface WorkerStore {
   getDiagnosticsSummary(): Promise<DiagnosticsSummary>;
   listUpcomingPendingAlerts(limit?: number): Promise<UpcomingAlertSummary[]>;
   listTodayIncompleteReminders(vnDateKey: string): Promise<TodayReminderSummary[]>;
+
+  getNote(id: string): Promise<NoteRow | null>;
+  upsertNoteRow(row: NoteRow): Promise<void>;
+  listNotes(includeDeleted?: boolean): Promise<NoteRow[]>;
 }
 
 function getEndOfVnDayIso(vnDateKey: string): string {
@@ -140,11 +146,106 @@ export async function upsertReminderBatch(
   return upserted;
 }
 
+export async function upsertNoteBatch(
+  store: WorkerStore,
+  items: NoteSyncPayloadItem[]
+): Promise<number> {
+  let upserted = 0;
+  for (const item of items) {
+    const existing = await store.getNote(item.id);
+    if (existing && existing.updated_at > item.updatedAt) {
+      continue;
+    }
+    const rows = Array.isArray(item.rows) ? item.rows : [];
+    const headers = Array.isArray(item.headers) ? item.headers : [];
+    await store.upsertNoteRow({
+      id: item.id,
+      kind: item.kind === 'excel' ? 'excel' : 'note',
+      title: String(item.title ?? '').trim() || 'Không tiêu đề',
+      content: String(item.content ?? ''),
+      file_name: item.fileName ?? null,
+      headers_json: JSON.stringify(headers),
+      rows_json: JSON.stringify(rows),
+      row_count: typeof item.rowCount === 'number' ? item.rowCount : rows.length,
+      source: item.source ?? 'app',
+      deleted_at: item.deletedAt ?? null,
+      updated_at: item.updatedAt,
+    });
+    upserted += 1;
+  }
+  return upserted;
+}
+
+export interface SearchNotesHit {
+  docId: string;
+  kind: 'note' | 'excel';
+  title: string;
+  snippet: string;
+}
+
+export async function searchNotesAndExcel(
+  store: WorkerStore,
+  rawQuery: string,
+  maxHits = 12
+): Promise<SearchNotesHit[]> {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return [];
+  const tokens = q.split(/\s+/).filter(Boolean);
+  const docs = await store.listNotes(false);
+  const hits: SearchNotesHit[] = [];
+
+  for (const doc of docs) {
+    if (hits.length >= maxHits) break;
+
+    if (doc.kind === 'note') {
+      const haystack = `${doc.title}\n${doc.content}`.toLowerCase();
+      if (tokens.every((t) => haystack.includes(t))) {
+        const preview = doc.content.trim().slice(0, 180);
+        hits.push({
+          docId: doc.id,
+          kind: 'note',
+          title: doc.title,
+          snippet: preview || '(Ghi chú trống)',
+        });
+      }
+      continue;
+    }
+
+    // Excel rows search
+    let rows: Array<Record<string, string>> = [];
+    try {
+      rows = JSON.parse(doc.rows_json) as Array<Record<string, string>>;
+    } catch {
+      rows = [];
+    }
+
+    const titleLower = `${doc.title} ${doc.file_name ?? ''}`.toLowerCase();
+    for (let idx = 0; idx < rows.length; idx++) {
+      if (hits.length >= maxHits) break;
+      const row = rows[idx];
+      const entries = Object.entries(row).filter(([, v]) => String(v).trim() !== '');
+      const rowText = `${titleLower} ` + entries.map(([k, v]) => `${k} ${v}`).join(' ').toLowerCase();
+      if (tokens.every((t) => rowText.includes(t))) {
+        const formattedPairs = entries.map(([k, v]) => `${k}: ${v}`).join(' | ');
+        hits.push({
+          docId: doc.id,
+          kind: 'excel',
+          title: `${doc.title} (Dòng ${idx + 1})`,
+          snippet: formattedPairs.slice(0, 240),
+        });
+      }
+    }
+  }
+
+  return hits;
+}
+
 /** Creates an in-memory WorkerStore with SQL-equivalent semantics for unit tests. */
 export function createInMemoryWorkerStore(): WorkerStore {
   const reminders = new Map<string, ReminderRow>();
   const alerts = new Map<string, AlertRow>();
   const settings = new Map<string, string>();
+  const notes = new Map<string, NoteRow>();
 
   return {
     async getReminder(id) {
@@ -345,6 +446,22 @@ export function createInMemoryWorkerStore(): WorkerStore {
         }
       }
       return rows.sort((a, b) => a.due_at.localeCompare(b.due_at));
+    },
+
+    async getNote(id) {
+      const row = notes.get(id);
+      return row ? { ...row } : null;
+    },
+
+    async upsertNoteRow(row) {
+      notes.set(row.id, { ...row });
+    },
+
+    async listNotes(includeDeleted = false) {
+      return Array.from(notes.values())
+        .filter((n) => (includeDeleted ? true : n.deleted_at === null))
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+        .map((n) => ({ ...n }));
     },
   };
 }
@@ -640,6 +757,59 @@ export function createD1WorkerStore(db: D1DatabaseLike): WorkerStore {
         )
         .bind(endOfDayIso)
         .all<TodayReminderSummary>();
+      return res.results;
+    },
+
+    async getNote(id) {
+      return db
+        .prepare(
+          `SELECT id, kind, title, content, file_name, headers_json, rows_json, row_count, source, deleted_at, updated_at
+           FROM notes WHERE id = ?`
+        )
+        .bind(id)
+        .first<NoteRow>();
+    },
+
+    async upsertNoteRow(row) {
+      await db
+        .prepare(
+          `INSERT INTO notes (id, kind, title, content, file_name, headers_json, rows_json, row_count, source, deleted_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             kind = excluded.kind,
+             title = excluded.title,
+             content = excluded.content,
+             file_name = excluded.file_name,
+             headers_json = excluded.headers_json,
+             rows_json = excluded.rows_json,
+             row_count = excluded.row_count,
+             source = excluded.source,
+             deleted_at = excluded.deleted_at,
+             updated_at = excluded.updated_at`
+        )
+        .bind(
+          row.id,
+          row.kind,
+          row.title,
+          row.content,
+          row.file_name,
+          row.headers_json,
+          row.rows_json,
+          row.row_count,
+          row.source,
+          row.deleted_at,
+          row.updated_at
+        )
+        .run();
+    },
+
+    async listNotes(includeDeleted = false) {
+      const sql = includeDeleted
+        ? `SELECT id, kind, title, content, file_name, headers_json, rows_json, row_count, source, deleted_at, updated_at
+           FROM notes ORDER BY updated_at DESC LIMIT 200`
+        : `SELECT id, kind, title, content, file_name, headers_json, rows_json, row_count, source, deleted_at, updated_at
+           FROM notes WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 200`;
+      const res = await db.prepare(sql).all<NoteRow>();
       return res.results;
     },
   };

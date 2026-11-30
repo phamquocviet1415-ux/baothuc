@@ -426,4 +426,105 @@ describe('Worker webhook, API & cron dispatcher', () => {
     await runCronTick(ENV, store, '2026-11-29T00:10:00.000Z', fakeFetch as unknown as typeof fetch);
     expect(fakeFetch).toHaveBeenCalledTimes(1);
   });
+
+  it('stores & searches Excel rows/notes via PUT /api/notes and Zalo chat keyword / file webhook', async () => {
+    const store = createInMemoryWorkerStore();
+    await store.setSetting('chat_id', 'chat-1');
+
+    // 1. PUT /api/notes with an Excel dataset
+    const putRes = await handleRequest(
+      new Request('https://w.dev/api/notes', {
+        method: 'PUT',
+        headers: AUTH_HEADERS,
+        body: JSON.stringify({
+          items: [
+            {
+              id: 'excel-1',
+              kind: 'excel',
+              title: 'Bảng khách hàng',
+              content: 'Danh sách KH',
+              fileName: 'khach-hang.xlsx',
+              headers: ['Tên', 'SĐT', 'Công nợ'],
+              rows: [
+                { Tên: 'Nguyễn Văn An', SĐT: '0901234567', 'Công nợ': '1.500.000đ' },
+                { Tên: 'Trần Thị Bình', SĐT: '0911222333', 'Công nợ': '0đ' },
+              ],
+              rowCount: 2,
+              source: 'app',
+              deletedAt: null,
+              updatedAt: '2026-11-30T10:00:00.000Z',
+            },
+          ],
+        }),
+      }),
+      ENV,
+      store
+    );
+    expect(putRes.status).toBe(200);
+
+    // 2. Plain keyword in Zalo chat searches Excel rows automatically
+    const sentMessages: string[] = [];
+    const fakeFetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('.csv')) {
+        return new Response('Mã SP,Giá\nSP01,250000\n', { status: 200 });
+      }
+      if (init?.body) {
+        const parsed = JSON.parse(String(init.body)) as { text?: string };
+        if (parsed.text) sentMessages.push(parsed.text);
+      }
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 'm1' } }), { status: 200 });
+    });
+
+    await handleRequest(
+      new Request('https://w.dev/zalo/webhook', {
+        method: 'POST',
+        headers: { 'X-Bot-Api-Secret-Token': 'webhook-secret-123' },
+        body: JSON.stringify({
+          message: { chat: { id: 'chat-1' }, text: 'Nguyễn Văn An' },
+        }),
+      }),
+      ENV,
+      store,
+      fakeFetch as unknown as typeof fetch
+    );
+    expect(sentMessages[0]).toContain('0901234567');
+    expect(sentMessages[0]).toContain('1.500.000đ');
+
+    // 3. Direct file upload in Zalo chat (message.file.received)
+    sentMessages.length = 0;
+    await handleRequest(
+      new Request('https://w.dev/zalo/webhook', {
+        method: 'POST',
+        headers: { 'X-Bot-Api-Secret-Token': 'webhook-secret-123' },
+        body: JSON.stringify({
+          event_name: 'message.file.received',
+          message: {
+            chat: { id: 'chat-1' },
+            file_url: 'https://files.zalo.me/bang-gia.csv',
+            file_name: 'bang-gia.csv',
+          },
+        }),
+      }),
+      ENV,
+      store,
+      fakeFetch as unknown as typeof fetch
+    );
+    expect(sentMessages[0]).toContain('Đã nạp file Excel: "bang-gia.csv"');
+
+    // Searching the newly uploaded CSV row from Zalo chat works immediately
+    sentMessages.length = 0;
+    await handleRequest(
+      new Request('https://w.dev/zalo/webhook', {
+        method: 'POST',
+        headers: { 'X-Bot-Api-Secret-Token': 'webhook-secret-123' },
+        body: JSON.stringify({
+          message: { chat: { id: 'chat-1' }, text: 'SP01' },
+        }),
+      }),
+      ENV,
+      store,
+      fakeFetch as unknown as typeof fetch
+    );
+    expect(sentMessages[0]).toContain('250000');
+  });
 });

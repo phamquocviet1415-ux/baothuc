@@ -1,10 +1,11 @@
-import { CalendarCheck2, LayoutGrid, ListTodo, Plus } from 'lucide-react';
+import { CalendarCheck2, FileSpreadsheet, LayoutGrid, ListTodo, Plus } from 'lucide-react';
 
-export type TabKey = 'today' | 'matrix' | 'lists';
+export type TabKey = 'today' | 'matrix' | 'lists' | 'notes';
 
 export interface BottomNavProps {
   activeTab: TabKey;
   todayCount: number;
+  notesCount?: number;
   onSelectTab: (tab: TabKey) => void;
   onQuickAdd: () => void;
 }
@@ -12,6 +13,7 @@ export interface BottomNavProps {
 export function BottomNav({
   activeTab,
   todayCount,
+  notesCount,
   onSelectTab,
   onQuickAdd,
 }: BottomNavProps) {
@@ -19,15 +21,16 @@ export function BottomNav({
     { key: 'today', label: 'Hôm nay', icon: CalendarCheck2, badge: todayCount },
     { key: 'matrix', label: 'Ma trận', icon: LayoutGrid },
     { key: 'lists', label: 'Danh sách', icon: ListTodo },
+    { key: 'notes', label: 'Ghi chú', icon: FileSpreadsheet, badge: notesCount },
   ];
 
   return (
     <nav
       aria-label="Điều hướng chính"
-      className="shrink-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200/80 dark:border-slate-800 px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+      className="shrink-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200/80 dark:border-slate-800 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
     >
-      <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
-        <div className="flex-1 grid grid-cols-3 gap-1">
+      <div className="max-w-lg mx-auto flex items-center justify-between gap-1.5">
+        <div className="flex-1 grid grid-cols-4 gap-1">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.key;

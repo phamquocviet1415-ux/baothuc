@@ -2,25 +2,29 @@ import { useCallback, useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   createList,
+  createNoteDocument,
   createReminder,
   db,
   ensureSeedData,
   getSetting,
   moveReminderQuadrant,
   softDeleteList,
+  softDeleteNoteDocument,
   softDeleteReminder,
   toggleCompleteReminder,
   updateList,
+  updateNoteDocument,
   updateReminder,
 } from './db/db';
 import { filterToday } from './lib/domain';
 import {
   callSetupWebhook,
   fetchWorkerStatus,
+  syncNotesAndExcel,
   syncPendingReminders,
   type WorkerStatus,
 } from './lib/sync';
-import type { Quadrant, Reminder } from './types/models';
+import type { NoteDocument, Quadrant, Reminder } from './types/models';
 import { Header } from './components/Header';
 import { BottomNav, type TabKey } from './components/BottomNav';
 import { QuickAddSheet } from './components/QuickAddSheet';
@@ -29,11 +33,13 @@ import { SettingsModal } from './components/SettingsModal';
 import { TodayScreen } from './screens/TodayScreen';
 import { MatrixScreen } from './screens/MatrixScreen';
 import { ListsScreen } from './screens/ListsScreen';
+import { NotesScreen } from './screens/NotesScreen';
 
 const TAB_TITLES: Record<TabKey, string> = {
   today: 'Hôm nay',
   matrix: 'Ma trận Eisenhower',
   lists: 'Danh sách',
+  notes: 'Ghi chú & Dữ liệu Excel',
 };
 
 export default function App() {
@@ -68,6 +74,12 @@ export default function App() {
     []
   );
 
+  const notes = useLiveQuery(
+    () => db.notes.filter((n) => !n.deletedAt).toArray(),
+    [],
+    []
+  );
+
   const refreshConfigAndStatus = useCallback(async () => {
     const [url, secret] = await Promise.all([
       getSetting('apiBaseUrl'),
@@ -80,7 +92,7 @@ export default function App() {
       return;
     }
 
-    await syncPendingReminders();
+    await Promise.all([syncPendingReminders(), syncNotesAndExcel()]);
     let st = await fetchWorkerStatus();
     if (st.reachable && st.authOk && st.webhook?.matchesWorker === false) {
       await callSetupWebhook();
@@ -176,6 +188,35 @@ export default function App() {
     await triggerBackgroundSync();
   }
 
+  async function handleCreateNote(
+    input: Partial<NoteDocument> & { title: string; kind: NoteDocument['kind'] }
+  ) {
+    await createNoteDocument(input);
+    if (navigator.onLine) {
+      await syncNotesAndExcel();
+    }
+  }
+
+  async function handleUpdateNote(id: string, patch: Partial<NoteDocument>) {
+    await updateNoteDocument(id, patch);
+    if (navigator.onLine) {
+      await syncNotesAndExcel();
+    }
+  }
+
+  async function handleDeleteNote(id: string) {
+    await softDeleteNoteDocument(id);
+    if (navigator.onLine) {
+      await syncNotesAndExcel();
+    }
+  }
+
+  async function handleSyncNotes() {
+    if (navigator.onLine) {
+      await syncNotesAndExcel();
+    }
+  }
+
   const todayCount = filterToday(reminders).length;
 
   return (
@@ -232,9 +273,20 @@ export default function App() {
         />
       )}
 
+      {activeTab === 'notes' && (
+        <NotesScreen
+          notes={notes}
+          onCreateNote={handleCreateNote}
+          onUpdateNote={handleUpdateNote}
+          onDeleteNote={handleDeleteNote}
+          onSyncNotes={handleSyncNotes}
+        />
+      )}
+
       <BottomNav
         activeTab={activeTab}
         todayCount={todayCount}
+        notesCount={notes.length}
         onSelectTab={setActiveTab}
         onQuickAdd={() => setQuickAddState({ isOpen: true })}
       />

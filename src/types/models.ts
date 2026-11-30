@@ -32,3 +32,20 @@ export interface Reminder {
   updatedAt: string;
   deletedAt?: string;
 }
+
+export type NoteDocKind = 'note' | 'excel';
+
+export interface NoteDocument {
+  id: string;
+  kind: NoteDocKind;
+  title: string;
+  content: string;
+  fileName?: string;
+  headers: string[];
+  rows: Array<Record<string, string>>;
+  rowCount: number;
+  source?: 'app' | 'zalo';
+  syncedAt?: string;
+  updatedAt: string;
+  deletedAt?: string;
+}

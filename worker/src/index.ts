@@ -1,6 +1,13 @@
-import { createD1WorkerStore, upsertReminderBatch, type WorkerStore } from './storage';
-import type { SyncPayloadItem, WorkerEnv } from './types';
+import {
+  createD1WorkerStore,
+  searchNotesAndExcel,
+  upsertNoteBatch,
+  upsertReminderBatch,
+  type WorkerStore,
+} from './storage';
+import type { NoteSyncPayloadItem, SyncPayloadItem, WorkerEnv } from './types';
 import { callZaloApi, classifyZaloError, formatAlertMessage } from './zalo';
+import * as XLSX from 'xlsx';
 
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 const STALE_SENDING_MS = 5 * 60_000;
@@ -8,10 +15,64 @@ const MAX_ALERT_AGE_MS = 24 * 3600_000;
 const UNLINKED_ERROR = 'Chưa liên kết tài khoản Zalo. Hãy nhắn tin bất kỳ cho Bot trên Zalo trước.';
 
 interface ZaloWebhookBody {
+  event_name?: string;
   message?: {
     chat?: { id?: string | number };
     from?: { display_name?: string };
     text?: string;
+    file_url?: string;
+    file_name?: string;
+    file_size?: number;
+    caption?: string;
+  };
+}
+
+function parseExcelArrayBufferInWorker(buffer: ArrayBuffer): {
+  headers: string[];
+  rows: Array<Record<string, string>>;
+  rowCount: number;
+} {
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const allRows: Array<Record<string, string>> = [];
+  const headerSet = new Set<string>();
+
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    if (!sheet) continue;
+    const rawObjects = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+      defval: '',
+      raw: false,
+    });
+
+    for (const obj of rawObjects) {
+      const normalized: Record<string, string> = {};
+      let hasNonEmpty = false;
+
+      for (const [k, v] of Object.entries(obj)) {
+        const cleanKey = String(k ?? '').trim();
+        if (!cleanKey || cleanKey.startsWith('__EMPTY')) continue;
+        const cleanVal = String(v ?? '').trim();
+        if (cleanVal !== '') {
+          hasNonEmpty = true;
+        }
+        headerSet.add(cleanKey);
+        normalized[cleanKey] = cleanVal;
+      }
+
+      if (hasNonEmpty) {
+        if (workbook.SheetNames.length > 1) {
+          headerSet.add('Sheet');
+          normalized['Sheet'] = sheetName;
+        }
+        allRows.push(normalized);
+      }
+    }
+  }
+
+  return {
+    headers: Array.from(headerSet),
+    rows: allRows,
+    rowCount: allRows.length,
   };
 }
 
@@ -112,8 +173,91 @@ async function handleZaloWebhook(
     return jsonResponse({ ok: true, ignored: true }, 200, env);
   }
 
+  // Case 1: User sent a file directly in Zalo chat (message.file.received / file_url)
+  const fileUrl = body?.message?.file_url;
+  const fileName = body?.message?.file_name || 'du-lieu.xlsx';
+  if (fileUrl) {
+    const extLower = fileName.toLowerCase();
+    const isExcelOrCsv =
+      extLower.endsWith('.xlsx') ||
+      extLower.endsWith('.xls') ||
+      extLower.endsWith('.csv') ||
+      extLower.endsWith('.ods');
+
+    if (!isExcelOrCsv) {
+      await callZaloApi(
+        env.ZALO_BOT_TOKEN,
+        'sendMessage',
+        {
+          chat_id: chatId,
+          text: `⚠️ Tệp "${fileName}" không phải định dạng bảng tính (.xlsx, .xls, .csv). Vui lòng gửi file Excel hoặc CSV.`,
+        },
+        fetchImpl
+      );
+      return jsonResponse({ ok: true, unsupportedFile: true }, 200, env);
+    }
+
+    try {
+      const fileRes = await fetchImpl(fileUrl);
+      if (!fileRes.ok) {
+        throw new Error(`HTTP ${fileRes.status}`);
+      }
+      const buf = await fileRes.arrayBuffer();
+      const parsed = parseExcelArrayBufferInWorker(buf);
+      const nowIso = new Date().toISOString();
+      const cleanTitle =
+        (body?.message?.caption || '').trim() ||
+        fileName.replace(/\.(xlsx|xls|csv|ods)$/i, '');
+
+      await upsertNoteBatch(store, [
+        {
+          id: crypto.randomUUID(),
+          kind: 'excel',
+          title: cleanTitle,
+          content: `Tải lên từ Zalo (${fileName})`,
+          fileName,
+          headers: parsed.headers,
+          rows: parsed.rows,
+          rowCount: parsed.rowCount,
+          source: 'zalo',
+          deletedAt: null,
+          updatedAt: nowIso,
+        },
+      ]);
+
+      const colsPreview = parsed.headers.slice(0, 6).join(', ');
+      const reply = [
+        `📊 Đã nạp file Excel: "${fileName}"`,
+        `• Số dòng dữ liệu: ${parsed.rowCount}`,
+        `• Các cột: ${colsPreview || '(Trống)'}`,
+        `💡 Gõ từ khóa bất kỳ vào chat Zalo để tra cứu ngay!`,
+      ].join('\n');
+
+      await callZaloApi(
+        env.ZALO_BOT_TOKEN,
+        'sendMessage',
+        { chat_id: chatId, text: reply },
+        fetchImpl
+      );
+      return jsonResponse({ ok: true, fileImported: true, rowCount: parsed.rowCount }, 200, env);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Không thể đọc file';
+      await callZaloApi(
+        env.ZALO_BOT_TOKEN,
+        'sendMessage',
+        {
+          chat_id: chatId,
+          text: `❌ Lỗi nạp file "${fileName}": ${errMsg}`,
+        },
+        fetchImpl
+      );
+      return jsonResponse({ ok: false, error: errMsg }, 200, env);
+    }
+  }
+
   const lower = text.toLowerCase();
-  let replyText = '💡 Lệnh hỗ trợ: /status (xem lịch nhắc), /test (kiểm tra kết nối).';
+  let replyText =
+    '💡 Lệnh hỗ trợ:\n• Gõ từ khóa bất kỳ để tra cứu Excel & Ghi chú\n• Gửi trực tiếp file .xlsx/.csv vào chat để nạp dữ liệu\n• /files hoặc /ghichu (xem danh sách đã lưu)\n• /note <nội dung> (tạo ghi chú nhanh)\n• /status (xem lịch nhắc), /test (kiểm tra kết nối)';
 
   if (lower.startsWith('/status')) {
     const [diag, upcoming] = await Promise.all([
@@ -134,6 +278,69 @@ async function handleZaloWebhook(
     replyText = lines.join('\n');
   } else if (lower.startsWith('/test')) {
     replyText = '✅ Bot Zalo đang hoạt động bình thường!';
+  } else if (lower.startsWith('/files') || lower.startsWith('/ghichu')) {
+    const notes = await store.listNotes(false);
+    if (notes.length === 0) {
+      replyText =
+        '📂 Chưa có ghi chú hay file Excel nào. Hãy gửi file .xlsx vào chat này hoặc tải lên từ tab Ghi chú trong App.';
+    } else {
+      const lines = [`📚 Đang lưu ${notes.length} tài liệu/ghi chú:`];
+      for (const n of notes.slice(0, 15)) {
+        if (n.kind === 'excel') {
+          lines.push(`📊 [Excel] ${n.title} (${n.row_count} dòng)`);
+        } else {
+          lines.push(`📝 [Ghi chú] ${n.title}`);
+        }
+      }
+      lines.push('\n💡 Gõ từ khóa bất kỳ để tìm dữ liệu bên trong.');
+      replyText = lines.join('\n');
+    }
+  } else if (lower.startsWith('/note ')) {
+    const rawNote = text.slice(6).trim();
+    if (rawNote) {
+      const firstLine = rawNote.split('\n')[0].slice(0, 60);
+      const nowIso = new Date().toISOString();
+      await upsertNoteBatch(store, [
+        {
+          id: crypto.randomUUID(),
+          kind: 'note',
+          title: firstLine,
+          content: rawNote,
+          headers: [],
+          rows: [],
+          rowCount: 0,
+          source: 'zalo',
+          deletedAt: null,
+          updatedAt: nowIso,
+        },
+      ]);
+      replyText = `📝 Đã lưu ghi chú mới: "${firstLine}"`;
+    }
+  } else if (!lower.startsWith('/help') && text.length > 0) {
+    // Plain keyword or "/tim <keyword>" -> search Excel rows & notes
+    const query = lower.startsWith('/tim ')
+      ? text.slice(5).trim()
+      : lower.startsWith('/find ')
+        ? text.slice(6).trim()
+        : text;
+
+    const hits = await searchNotesAndExcel(store, query, 10);
+    if (hits.length > 0) {
+      const lines = [`🔍 Tìm thấy ${hits.length} kết quả cho "${query}":`];
+      for (const h of hits) {
+        const icon = h.kind === 'excel' ? '📊' : '📝';
+        lines.push(`\n${icon} ${h.title}\n${h.snippet}`);
+      }
+      replyText = lines.join('\n').slice(0, 1950);
+    } else if (lower.startsWith('/tim ') || lower.startsWith('/find ')) {
+      replyText = `🔍 Không tìm thấy dữ liệu nào khớp với "${query}".`;
+    } else {
+      // Check if user actually has any notes/excel; if they do, tell them no match + hint
+      const notes = await store.listNotes(false);
+      if (notes.length > 0) {
+        replyText = `🔍 Không tìm thấy "${query}" trong ${notes.length} file Excel/ghi chú.\n💡 Gõ /files để xem danh sách hoặc /help để xem hướng dẫn.`;
+      }
+    }
   }
 
   await callZaloApi(env.ZALO_BOT_TOKEN, 'sendMessage', { chat_id: chatId, text: replyText }, fetchImpl);
@@ -162,6 +369,48 @@ async function handleApiRoute(
     }
     const upserted = await upsertReminderBatch(store, items, new Date().toISOString());
     return jsonResponse({ ok: true, upserted }, 200, env);
+  }
+
+  if (req.method === 'PUT' && pathname === '/api/notes') {
+    const body = await readJsonBody<{ items?: NoteSyncPayloadItem[] } | NoteSyncPayloadItem[]>(req);
+    const items = Array.isArray(body) ? body : body?.items;
+    if (!Array.isArray(items)) {
+      return jsonResponse({ ok: false, error: 'Invalid notes payload' }, 400, env);
+    }
+    const upserted = await upsertNoteBatch(store, items);
+    return jsonResponse({ ok: true, upserted }, 200, env);
+  }
+
+  if (req.method === 'GET' && pathname === '/api/notes') {
+    const rows = await store.listNotes(true);
+    const items: NoteSyncPayloadItem[] = rows.map((r) => {
+      let headers: string[] = [];
+      let parsedRows: Array<Record<string, string>> = [];
+      try {
+        headers = JSON.parse(r.headers_json) as string[];
+      } catch {
+        headers = [];
+      }
+      try {
+        parsedRows = JSON.parse(r.rows_json) as Array<Record<string, string>>;
+      } catch {
+        parsedRows = [];
+      }
+      return {
+        id: r.id,
+        kind: r.kind,
+        title: r.title,
+        content: r.content,
+        fileName: r.file_name,
+        headers,
+        rows: parsedRows,
+        rowCount: r.row_count,
+        source: (r.source === 'zalo' ? 'zalo' : 'app') as 'app' | 'zalo',
+        deletedAt: r.deleted_at,
+        updatedAt: r.updated_at,
+      };
+    });
+    return jsonResponse({ ok: true, items }, 200, env);
   }
 
   if (req.method === 'POST' && pathname === '/api/setup') {

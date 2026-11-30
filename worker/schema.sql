@@ -26,3 +26,19 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS notes (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'note',
+  title TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  file_name TEXT,
+  headers_json TEXT NOT NULL DEFAULT '[]',
+  rows_json TEXT NOT NULL DEFAULT '[]',
+  row_count INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'app',
+  deleted_at TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notes_updated ON notes(updated_at);

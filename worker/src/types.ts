@@ -78,6 +78,36 @@ export interface TodayReminderSummary {
   quadrant: Quadrant;
 }
 
+export type NoteDocKind = 'note' | 'excel';
+
+export interface NoteSyncPayloadItem {
+  id: string;
+  kind: NoteDocKind;
+  title: string;
+  content: string;
+  fileName?: string | null;
+  headers: string[];
+  rows: Array<Record<string, string>>;
+  rowCount: number;
+  source?: 'app' | 'zalo';
+  deletedAt: string | null;
+  updatedAt: string;
+}
+
+export interface NoteRow {
+  id: string;
+  kind: NoteDocKind;
+  title: string;
+  content: string;
+  file_name: string | null;
+  headers_json: string;
+  rows_json: string;
+  row_count: number;
+  source: string;
+  deleted_at: string | null;
+  updated_at: string;
+}
+
 export interface ZaloApiResponse<T = unknown> {
   ok: boolean;
   result?: T;

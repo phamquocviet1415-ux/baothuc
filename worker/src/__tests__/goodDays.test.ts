@@ -67,22 +67,53 @@ describe('Thông Thư good-day reminders via Zalo', () => {
 
     expect(rec.sent).toHaveLength(1);
     expect(rec.sent[0]).toContain('NHẮC NGÀY TỐT');
+    expect(rec.sent[0]).toMatch(/điểm \+\d+/);
     expect(rec.sent[0]).toContain(`${goodDay.solar.day}/${goodDay.solar.month}/${goodDay.solar.year}`);
     expect(rec.sent[0]).toContain('Giờ tốt');
   });
 
-  it('stays quiet at 20:00 when tomorrow is not good, or when the alert is turned off', async () => {
+  it('also warns about bad and ordinary days, always with the score', async () => {
     const store = createInMemoryWorkerStore();
     await store.setSetting('chat_id', 'chat-1');
     const rec = recordingFetch();
-    await runCronTick(ENV, store, vnIso(findNonGoodEve(), 20, 0), rec.fetch);
-    expect(rec.sent).toHaveLength(0);
+    const eve = findNonGoodEve();
+    const tomorrow = dayFor(addDays(eve, 1));
+    await runCronTick(ENV, store, vnIso(eve, 20, 0), rec.fetch);
+    expect(rec.sent).toHaveLength(1);
+    expect(rec.sent[0]).toMatch(tomorrow.verdict === 'bad' ? /CẢNH BÁO NGÀY XẤU/ : /NGÀY MAI BÌNH THƯỜNG/);
+    expect(rec.sent[0]).toContain(`điểm ${tomorrow.score > 0 ? `+${tomorrow.score}` : tomorrow.score}`);
+    expect(rec.sent[0]).toContain('Ngày tốt kế tiếp');
+
+    // Both kinds of day appear in the range and each gets its own heading
+    const kinds = new Set<string>();
+    for (let i = 0; i < 30; i++) kinds.add(dayFor(addDays(FROM, i)).verdict);
+    expect(kinds).toEqual(new Set(['good', 'bad', 'neutral']));
+  });
+
+  it('retries until 22:00 when Zalo fails, then stops; respects the off switch', async () => {
+    const store = createInMemoryWorkerStore();
+    await store.setSetting('chat_id', 'chat-1');
+    const failing = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify({ ok: false, error_code: 500, description: 'down' }), { status: 500 })
+    );
+    await runCronTick(ENV, store, vnIso(eveBeforeGood, 20, 0), failing as unknown as typeof fetch);
+    expect(failing).toHaveBeenCalledTimes(1);
+    const rec = recordingFetch();
+    await runCronTick(ENV, store, vnIso(eveBeforeGood, 21, 45), rec.fetch);
+    expect(rec.sent).toHaveLength(1);
+
+    const late = createInMemoryWorkerStore();
+    await late.setSetting('chat_id', 'chat-1');
+    const rec2 = recordingFetch();
+    await runCronTick(ENV, late, vnIso(eveBeforeGood, 22, 0), rec2.fetch);
+    await runCronTick(ENV, late, vnIso(eveBeforeGood, 19, 59), rec2.fetch);
+    expect(rec2.sent).toHaveLength(0);
 
     const off = createInMemoryWorkerStore();
     await off.setSetting('chat_id', 'chat-1');
     await off.setSetting('good_day_alert', 'false');
-    await runCronTick(ENV, off, vnIso(eveBeforeGood, 20, 0), rec.fetch);
-    expect(rec.sent).toHaveLength(0);
+    await runCronTick(ENV, off, vnIso(eveBeforeGood, 20, 0), rec2.fetch);
+    expect(rec2.sent).toHaveLength(0);
   });
 
   it('adds the Thông Thư line to the 07:00 summary', async () => {
@@ -137,7 +168,7 @@ describe('Thông Thư good-day reminders via Zalo', () => {
 });
 
 describe('good-day test message', () => {
-  it('POST /api/test-good-day sends a sample for the next good day', async () => {
+  it('POST /api/test-good-day sends a sample of tonight\'s forecast', async () => {
     const store = createInMemoryWorkerStore();
     await store.setSetting('chat_id', 'chat-1');
     const rec = recordingFetch();
@@ -155,7 +186,7 @@ describe('good-day test message', () => {
     expect(body.ok).toBe(true);
     expect(rec.sent).toHaveLength(1);
     expect(rec.sent[0]).toContain('TIN THỬ');
-    expect(rec.sent[0]).toContain('NHẮC NGÀY TỐT');
+    expect(rec.sent[0]).toMatch(/điểm [+-]?\d+/);
   });
 
   it('cron honours a one-shot good_day_test_request flag', async () => {

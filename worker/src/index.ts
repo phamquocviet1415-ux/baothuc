@@ -10,9 +10,8 @@ import { computeDueAtIso, getQuadrant, shouldAutoUrgent } from '../../src/lib/do
 import {
   addDays,
   dayFor,
-  findGoodDays,
   formatDayDetail,
-  formatEveningGoodDay,
+  formatEveningForecast,
   formatGoodDayList,
   formatMorningLines,
   parseLichArg,
@@ -551,27 +550,27 @@ async function maybeSendMorningSummary(
   }
 }
 
-/** Sends a sample of the evening heads-up for the next good day (from tomorrow on). */
+/** Sends a sample of the evening forecast (for tomorrow) right away. */
 async function sendGoodDayTest(
   env: WorkerEnv,
   chatId: string,
   nowMs: number,
   fetchImpl: typeof fetch
 ): Promise<{ ok: boolean; date?: string; error?: string }> {
-  const next = findGoodDays(addDays(vnNow(nowMs), 1), 1, 120)[0];
-  if (!next) return { ok: false, error: 'Không tìm thấy ngày tốt trong 120 ngày tới' };
-  const text = `🧪 TIN THỬ — đây là mẫu tin sẽ gửi lúc 20:00 tối hôm trước ngày tốt.\n\n${formatEveningGoodDay(next).replace(
-    'ngày mai là ngày tốt',
-    `ngày ${next.solar.day}/${next.solar.month} là ngày tốt`
-  )}`;
+  const tomorrow = dayFor(addDays(vnNow(nowMs), 1));
+  const text = `🧪 TIN THỬ — mẫu bản tin gửi mỗi tối (từ 20:00, trước 22:00).\n\n${formatEveningForecast(tomorrow)}`;
   const res = await callZaloApi(env.ZALO_BOT_TOKEN, 'sendMessage', { chat_id: chatId, text }, fetchImpl);
+  const { day, month, year } = tomorrow.solar;
   return res.ok
-    ? { ok: true, date: `${next.solar.year}-${String(next.solar.month).padStart(2, '0')}-${String(next.solar.day).padStart(2, '0')}` }
+    ? { ok: true, date: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}` }
     : { ok: false, error: formatZaloError(res.error_code, res.httpStatus, res.description ?? 'Send failed') };
 }
 
-/** At 20:00 VN, if tomorrow is a good day for the profile, send a heads-up once. */
-async function maybeSendGoodDayEve(
+/**
+ * Every evening from 20:00 (retrying each minute until 22:00 if Zalo fails),
+ * send tomorrow's forecast — good, bad or ordinary — with its score, once per day.
+ */
+async function maybeSendEveningForecast(
   env: WorkerEnv,
   store: WorkerStore,
   chatId: string,
@@ -579,7 +578,7 @@ async function maybeSendGoodDayEve(
   fetchImpl: typeof fetch
 ): Promise<void> {
   const vn = vnNow(nowMs);
-  if (vn.hour !== 20) return;
+  if (vn.hour < 20 || vn.hour >= 22) return;
   const [goodDayAlert, lastEve] = await Promise.all([
     store.getSetting('good_day_alert'),
     store.getSetting('last_good_day_eve'),
@@ -587,14 +586,10 @@ async function maybeSendGoodDayEve(
   if (goodDayAlert === 'false' || lastEve === vn.key) return;
 
   const tomorrow = dayFor(addDays(vn, 1));
-  if (tomorrow.verdict !== 'good') {
-    await store.setSetting('last_good_day_eve', vn.key);
-    return;
-  }
   const res = await callZaloApi(
     env.ZALO_BOT_TOKEN,
     'sendMessage',
-    { chat_id: chatId, text: formatEveningGoodDay(tomorrow) },
+    { chat_id: chatId, text: formatEveningForecast(tomorrow) },
     fetchImpl
   );
   if (res.ok) {
@@ -602,7 +597,7 @@ async function maybeSendGoodDayEve(
   }
 }
 
-/** Dispatches due pending alerts atomically, handles retries/failures, and sends the 07:00 VN heartbeat and the 20:00 good-day heads-up. */
+/** Dispatches due pending alerts atomically, handles retries/failures, and sends the 07:00 VN heartbeat and the 20:00–22:00 forecast for tomorrow. */
 export async function runCronTick(
   env: WorkerEnv,
   store: WorkerStore,
@@ -701,7 +696,7 @@ export async function runCronTick(
 
   if (chatId) {
     await maybeSendMorningSummary(env, store, chatId, nowMs, fetchImpl);
-    await maybeSendGoodDayEve(env, store, chatId, nowMs, fetchImpl);
+    await maybeSendEveningForecast(env, store, chatId, nowMs, fetchImpl);
     // One-shot test request (set from the D1 console): send the sample, then clear the flag.
     if (await store.getSetting('good_day_test_request')) {
       await store.deleteSetting('good_day_test_request');

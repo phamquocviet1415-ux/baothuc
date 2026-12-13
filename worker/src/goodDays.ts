@@ -40,10 +40,13 @@ const solarLabel = (d: DayInfo) => `${d.solar.day}/${d.solar.month}/${d.solar.ye
 const lunarLabel = (d: DayInfo) =>
   `ÂL ${d.lunar.day}/${d.lunar.month}${d.lunar.leap ? ' nhuận' : ''} ${d.lunarYearCanChi}`;
 
+export const scoreLabel = (d: DayInfo) => `điểm ${d.score > 0 ? `+${d.score}` : d.score}`;
+
 function verdictLabel(d: DayInfo): string {
-  if (d.verdict === 'good') return '⭐ NGÀY TỐT';
-  if (d.verdict === 'bad') return `✖️ NÊN TRÁNH${d.severe.length ? ` (${d.severe.join(', ')})` : ''}`;
-  return '○ Ngày bình thường';
+  if (d.verdict === 'good') return `⭐ NGÀY TỐT (${scoreLabel(d)})`;
+  if (d.verdict === 'bad')
+    return `✖️ NGÀY XẤU — NÊN TRÁNH (${scoreLabel(d)}${d.severe.length ? `; ${d.severe.join(', ')}` : ''})`;
+  return `○ Ngày bình thường (${scoreLabel(d)})`;
 }
 
 function goodHours(d: DayInfo): string {
@@ -86,9 +89,30 @@ export function formatMorningLines(today: { day: number; month: number; year: nu
   return lines;
 }
 
-/** Heads-up sent the evening before a good day. */
-export function formatEveningGoodDay(tomorrow: DayInfo): string {
-  return formatDayDetail(tomorrow, '⭐ NHẮC NGÀY TỐT — ngày mai là ngày tốt cho bạn, hãy dành việc quan trọng cho ngày này!');
+/** Why an ordinary day with a decent score still is not rated good. */
+function notGoodReason(d: DayInfo): string {
+  const reasons = [
+    d.than12.good ? '' : `${d.than12.name} hắc đạo`,
+    d.truc.name === 'Phá' ? 'trực Phá' : '',
+    ...d.badStars.filter((s) => s.weight <= -2).map((s) => s.name),
+  ].filter(Boolean);
+  return reasons.length ? ` Chưa đạt ngày tốt vì: ${reasons.join(', ')}.` : '';
+}
+
+/** Evening forecast for tomorrow, sent every day: good, bad or ordinary, with its score. */
+export function formatEveningForecast(tomorrow: DayInfo): string {
+  const heading =
+    tomorrow.verdict === 'good'
+      ? `⭐ NHẮC NGÀY TỐT — ngày mai là ngày tốt cho bạn (${scoreLabel(tomorrow)}), hãy dành việc quan trọng cho ngày này!`
+      : tomorrow.verdict === 'bad'
+        ? `⚠️ CẢNH BÁO NGÀY XẤU — ngày mai nên tránh việc lớn (${scoreLabel(tomorrow)}).`
+        : `📅 NGÀY MAI BÌNH THƯỜNG (${scoreLabel(tomorrow)}) — làm việc thường ngày được, việc lớn nên chờ ngày tốt.${notGoodReason(tomorrow)}`;
+  const text = formatDayDetail(tomorrow, heading);
+  if (tomorrow.verdict === 'good') return text;
+  const next = findGoodDays(jdToDate(tomorrow.jd + 1), 1, 60)[0];
+  return next
+    ? `${text}\n⭐ Ngày tốt kế tiếp: ${WEEKDAY_FULL[next.weekday]} ${next.solar.day}/${next.solar.month} (${lunarLabel(next)}, ${scoreLabel(next)})`
+    : text;
 }
 
 export function findGoodDays(

@@ -197,7 +197,7 @@ export function SettingsModal({
       busy: false,
       ok: res.ok,
       message: res.ok
-        ? `✅ Đã gửi mẫu tin nhắc cho ngày tốt ${res.date?.split('-').reverse().join('/') ?? ''}`
+        ? `✅ Đã gửi mẫu bản tin cho ngày ${res.date?.split('-').reverse().join('/') ?? ''}`
         : `❌ ${res.error ?? 'Gửi thất bại'}`,
     });
   }
@@ -585,9 +585,9 @@ export function SettingsModal({
             <div className="flex items-center gap-2.5">
               <Star className="w-5 h-5 text-red-500 fill-red-500 shrink-0" />
               <div>
-                <p className="text-xs font-bold">Nhắc ngày tốt (Lịch Thông Thư)</p>
+                <p className="text-xs font-bold">Báo ngày tốt / xấu mỗi tối (Lịch Thông Thư)</p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  20:00 tối hôm trước ngày tốt + dòng Thông Thư trong tin 07:00. Lệnh bot: /ngaytot, /lich
+                  Mỗi tối từ 20:00 (trước 22:00): ngày mai tốt, xấu hay bình thường kèm điểm. Lệnh bot: /ngaytot, /lich
                 </p>
               </div>
             </div>
@@ -614,7 +614,7 @@ export function SettingsModal({
             className="w-full min-h-[40px] rounded-xl text-xs font-bold border border-red-200 dark:border-red-500/30 text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-500/10 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
           >
             {goodDayTest.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            Gửi thử tin nhắc ngày tốt
+            Gửi thử bản tin tối nay
           </button>
           {goodDayTest.message && (
             <p className={`text-[11px] ${goodDayTest.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600'}`}>

@@ -137,7 +137,8 @@ function Legend() {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
       <span className="inline-flex items-center gap-1">
-        <VerdictIcon verdict="good" /> Nên làm (ngày tốt)
+        <span className="w-3 h-3 rounded bg-green-100 dark:bg-green-500/20 border border-green-300 dark:border-green-500/40" />
+        <VerdictIcon verdict="good" /> Ngày tốt — nên làm
       </span>
       <span className="inline-flex items-center gap-1">
         <VerdictIcon verdict="bad" /> Nên tránh
@@ -221,9 +222,11 @@ function MonthView({
               type="button"
               onClick={() => onSelect(d)}
               className={`relative min-h-[58px] rounded-xl px-1 pt-1 pb-0.5 flex flex-col items-center text-center border transition active:scale-95 ${
-                d.than12.good
-                  ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-200/80 dark:border-amber-500/20'
-                  : 'bg-slate-50 dark:bg-slate-800/40 border-transparent'
+                d.verdict === 'good'
+                  ? 'bg-green-100 dark:bg-green-500/20 border-green-300 dark:border-green-500/40'
+                  : d.than12.good
+                    ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-200/80 dark:border-amber-500/20'
+                    : 'bg-slate-50 dark:bg-slate-800/40 border-transparent'
               } ${isToday(d) ? 'ring-2 ring-teal-500' : ''}`}
             >
               <span
@@ -284,7 +287,11 @@ function DayRow({ day: d, onSelect }: { day: DayInfo; onSelect: (d: DayInfo) => 
     <button
       type="button"
       onClick={() => onSelect(d)}
-      className="w-full text-left rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2 flex items-start gap-3"
+      className={`w-full text-left rounded-xl border px-3 py-2 flex items-start gap-3 ${
+        d.verdict === 'good'
+          ? 'bg-green-50 dark:bg-green-500/15 border-green-300 dark:border-green-500/40'
+          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+      }`}
     >
       <div className="w-12 shrink-0 text-center">
         <div className={`text-lg font-bold leading-tight ${d.verdict === 'good' ? 'text-red-600 dark:text-red-400' : ''}`}>
@@ -346,7 +353,7 @@ function MiniMonth({
             onClick={() => onSelect(d)}
             className={`h-8 rounded-md text-[11px] leading-none flex flex-col items-center justify-center ${
               d.verdict === 'good'
-                ? 'bg-red-50 text-red-700 font-bold dark:bg-red-500/15 dark:text-red-300'
+                ? 'bg-green-100 text-green-800 font-bold dark:bg-green-500/20 dark:text-green-300'
                 : d.verdict === 'bad'
                   ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900'
                   : 'text-slate-600 dark:text-slate-400'
@@ -418,7 +425,7 @@ function DayDetailSheet({ day: d, onClose }: { day: DayInfo; onClose: () => void
         <div
           className={`rounded-2xl p-3 flex items-center gap-3 ${
             d.verdict === 'good'
-              ? 'bg-red-50 dark:bg-red-500/10'
+              ? 'bg-green-100 dark:bg-green-500/20'
               : d.verdict === 'bad'
                 ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                 : 'bg-slate-100 dark:bg-slate-800'

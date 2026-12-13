@@ -257,7 +257,7 @@ describe('Worker webhook, API & cron dispatcher', () => {
       fakeFetch as unknown as typeof fetch
     );
     expect(settingsRes.status).toBe(200);
-    expect(await settingsRes.json()).toEqual({ ok: true, morningSummary: false });
+    expect(await settingsRes.json()).toEqual({ ok: true, morningSummary: false, goodDayAlert: true });
 
     // GET /api/status
     const statusRes = await handleRequest(

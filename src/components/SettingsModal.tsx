@@ -8,6 +8,7 @@ import {
   Loader2,
   RefreshCw,
   Send,
+  Star,
   Sun,
   Unlink,
   Webhook,
@@ -172,6 +173,15 @@ export function SettingsModal({
   async function handleToggleMorningSummary() {
     const nextVal = !(status?.morningSummary ?? true);
     const res = await callUpdateRemoteSettings({ morningSummary: nextVal });
+    if (res.ok) {
+      const latest = await fetchWorkerStatus();
+      onStatusChange(latest);
+    }
+  }
+
+  async function handleToggleGoodDayAlert() {
+    const nextVal = !(status?.goodDayAlert ?? true);
+    const res = await callUpdateRemoteSettings({ goodDayAlert: nextVal });
     if (res.ok) {
       const latest = await fetchWorkerStatus();
       onStatusChange(latest);
@@ -552,6 +562,34 @@ export function SettingsModal({
             }`}
           >
             {(status?.morningSummary ?? true) ? 'Đang bật' : 'Đang tắt'}
+          </button>
+        </div>
+
+        {/* Good-day (Thông Thư) reminder toggle */}
+        <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Star className="w-5 h-5 text-red-500 fill-red-500 shrink-0" />
+            <div>
+              <p className="text-xs font-bold">Nhắc ngày tốt (Lịch Thông Thư)</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                20:00 tối hôm trước ngày tốt + dòng Thông Thư trong tin 07:00. Lệnh bot: /ngaytot, /lich
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={status?.goodDayAlert ?? true}
+            onClick={handleToggleGoodDayAlert}
+            disabled={!status?.authOk}
+            className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold transition ${
+              (status?.goodDayAlert ?? true)
+                ? 'bg-teal-600 text-white'
+                : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            {(status?.goodDayAlert ?? true) ? 'Đang bật' : 'Đang tắt'}
           </button>
         </div>
 

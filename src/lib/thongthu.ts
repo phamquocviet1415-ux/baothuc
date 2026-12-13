@@ -512,7 +512,11 @@ export function evaluateDay(day: number, month: number, year: number, profile: P
     ...badStars.filter((s) => SEVERE.has(s.name)).map((s) => s.name),
     ...personal.filter((p) => p.weight <= -2).map((p) => p.label),
   ];
-  const verdict: DayVerdict = severe.length > 0 || score <= -3 ? 'bad' : score >= 3 ? 'good' : 'neutral';
+  // A "good" day must also be hoàng đạo, not trực Phá, and free of the heavier bad stars
+  // (Tam nương, Nguyệt kỵ, Tứ ly/Tứ tuyệt, Thiên cương, Vãng vong…).
+  const blocksGood = !than12.good || truc.name === 'Phá' || badStars.some((s) => s.weight <= -2);
+  const verdict: DayVerdict =
+    severe.length > 0 || score <= -3 ? 'bad' : score >= 2 && !blocksGood ? 'good' : 'neutral';
 
   const summaryNen =
     verdict === 'bad'

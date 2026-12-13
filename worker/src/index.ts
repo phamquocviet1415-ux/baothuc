@@ -7,6 +7,16 @@ import type { Quadrant, SyncPayloadItem, WorkerEnv } from './types';
 import { callZaloApi, classifyZaloError, formatAlertMessage } from './zalo';
 import { parseVietnameseQuickAdd } from '../../src/lib/vnParser';
 import { computeDueAtIso, getQuadrant, shouldAutoUrgent } from '../../src/lib/domain';
+import {
+  addDays,
+  dayFor,
+  formatDayDetail,
+  formatEveningGoodDay,
+  formatGoodDayList,
+  formatMorningLines,
+  parseLichArg,
+  vnNow,
+} from './goodDays';
 
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 const STALE_SENDING_MS = 5 * 60_000;
@@ -121,7 +131,7 @@ async function handleZaloWebhook(
 
   const lower = text.toLowerCase();
   let replyText =
-    '💡 Lệnh hỗ trợ:\n• /nhac <nội dung> (hoặc "nhắc: <nội dung>") để tạo lời nhắc đồng bộ lên App (vd: /nhac Họp nhóm 15h mai !q1)\n• /status (xem lịch nhắc), /test (kiểm tra kết nối)';
+    '💡 Lệnh hỗ trợ:\n• /nhac <nội dung> (hoặc "nhắc: <nội dung>") để tạo lời nhắc đồng bộ lên App (vd: /nhac Họp nhóm 15h mai !q1)\n• /ngaytot: các ngày tốt sắp tới theo Lịch Thông Thư\n• /lich (hôm nay), /lich mai, /lich 20/12: xem ngày tốt xấu\n• /status (xem lịch nhắc), /test (kiểm tra kết nối)';
 
   const quickReminderMatch = text.match(
     /^(?:\/nhac|\/remind|\/add|\/todo|nhắc(?:\s+tôi)?\s*:?|nhac(?:\s+toi)?\s*:?|\+)\s+(.+)$/i
@@ -203,7 +213,15 @@ async function handleZaloWebhook(
     return jsonResponse({ ok: true, reminderCreated: true, id }, 200, env);
   }
 
-  if (lower.startsWith('/status')) {
+  if (lower.startsWith('/ngaytot') || lower.startsWith('/ngay_tot') || lower.startsWith('/ngày tốt')) {
+    replyText = formatGoodDayList(vnNow(Date.now()));
+  } else if (lower.startsWith('/lich') || lower.startsWith('/lịch')) {
+    const arg = text.trim().replace(/^\/(?:lich|lịch)\s*/i, '');
+    const date = parseLichArg(arg, vnNow(Date.now()));
+    replyText = date
+      ? formatDayDetail(dayFor(date))
+      : '❓ Không hiểu ngày. Dùng: /lich, /lich mai, /lich 20/12 hoặc /lich 20/12/2027';
+  } else if (lower.startsWith('/status')) {
     const [diag, upcoming] = await Promise.all([
       store.getDiagnosticsSummary(),
       store.listUpcomingPendingAlerts(3),
@@ -367,10 +385,22 @@ async function handleApiRoute(
   }
 
   if (req.method === 'PUT' && pathname === '/api/settings') {
-    const body = await readJsonBody<{ morningSummary?: boolean }>(req);
-    const morningSummary = Boolean(body?.morningSummary);
-    await store.setSetting('morning_summary', morningSummary ? 'true' : 'false');
-    return jsonResponse({ ok: true, morningSummary }, 200, env);
+    const body = await readJsonBody<{ morningSummary?: boolean; goodDayAlert?: boolean }>(req);
+    if (typeof body?.morningSummary === 'boolean') {
+      await store.setSetting('morning_summary', body.morningSummary ? 'true' : 'false');
+    }
+    if (typeof body?.goodDayAlert === 'boolean') {
+      await store.setSetting('good_day_alert', body.goodDayAlert ? 'true' : 'false');
+    }
+    const [morningSummary, goodDayAlert] = await Promise.all([
+      store.getSetting('morning_summary'),
+      store.getSetting('good_day_alert'),
+    ]);
+    return jsonResponse(
+      { ok: true, morningSummary: morningSummary !== 'false', goodDayAlert: goodDayAlert !== 'false' },
+      200,
+      env
+    );
   }
 
   if (req.method === 'GET' && pathname === '/api/status') {
@@ -386,6 +416,7 @@ async function handleApiRoute(
       lastSendError,
       lastCronAt,
       morningSummary,
+      goodDayAlert,
       diag,
     ] = await Promise.all([
       callZaloApi<{ account_name?: string }>(env.ZALO_BOT_TOKEN, 'getMe', undefined, fetchImpl),
@@ -398,6 +429,7 @@ async function handleApiRoute(
       store.getSetting('last_send_error'),
       store.getSetting('last_cron_at'),
       store.getSetting('morning_summary'),
+      store.getSetting('good_day_alert'),
       store.getDiagnosticsSummary(),
     ]);
 
@@ -433,6 +465,7 @@ async function handleApiRoute(
           : undefined,
         lastCronAt: lastCronAt || undefined,
         morningSummary: morningSummary !== 'false',
+        goodDayAlert: goodDayAlert !== 'false',
       },
       200,
       env
@@ -472,21 +505,31 @@ async function maybeSendMorningSummary(
   nowMs: number,
   fetchImpl: typeof fetch
 ): Promise<void> {
-  const morningSummary = await store.getSetting('morning_summary');
-  if (morningSummary === 'false') return;
+  const vn = vnNow(nowMs);
+  if (vn.hour !== 7) return;
 
-  const vnDate = new Date(nowMs + VN_OFFSET_MS);
-  if (vnDate.getUTCHours() !== 7) return;
+  const [morningSummary, goodDayAlert, lastSummaryDate] = await Promise.all([
+    store.getSetting('morning_summary'),
+    store.getSetting('good_day_alert'),
+    store.getSetting('last_summary_date'),
+  ]);
+  if (lastSummaryDate === vn.key) return;
 
-  const vnDateKey = vnDate.toISOString().slice(0, 10);
-  const lastSummaryDate = await store.getSetting('last_summary_date');
-  if (lastSummaryDate === vnDateKey) return;
-
-  const items = await store.listTodayIncompleteReminders(vnDateKey);
-  const lines = [`☀️ Tóm tắt buổi sáng (${vnDateKey}): Bạn có ${items.length} việc cần làm hôm nay.`];
-  for (const item of items.slice(0, 5)) {
-    lines.push(`• ${item.title}`);
+  let lines: string[];
+  if (morningSummary !== 'false') {
+    const items = await store.listTodayIncompleteReminders(vn.key);
+    lines = [`☀️ Tóm tắt buổi sáng (${vn.key}): Bạn có ${items.length} việc cần làm hôm nay.`];
+    for (const item of items.slice(0, 5)) {
+      lines.push(`• ${item.title}`);
+    }
+    if (goodDayAlert !== 'false') lines.push('', ...formatMorningLines(vn));
+  } else if (goodDayAlert !== 'false' && dayFor(vn).verdict === 'good') {
+    // Summary is off: still remind on the morning of a good day.
+    lines = formatMorningLines(vn);
+  } else {
+    return;
   }
+
   const res = await callZaloApi(
     env.ZALO_BOT_TOKEN,
     'sendMessage',
@@ -494,11 +537,43 @@ async function maybeSendMorningSummary(
     fetchImpl
   );
   if (res.ok) {
-    await store.setSetting('last_summary_date', vnDateKey);
+    await store.setSetting('last_summary_date', vn.key);
   }
 }
 
-/** Dispatches due pending alerts atomically, handles retries/failures, and sends the 07:00 VN heartbeat. */
+/** At 20:00 VN, if tomorrow is a good day for the profile, send a heads-up once. */
+async function maybeSendGoodDayEve(
+  env: WorkerEnv,
+  store: WorkerStore,
+  chatId: string,
+  nowMs: number,
+  fetchImpl: typeof fetch
+): Promise<void> {
+  const vn = vnNow(nowMs);
+  if (vn.hour !== 20) return;
+  const [goodDayAlert, lastEve] = await Promise.all([
+    store.getSetting('good_day_alert'),
+    store.getSetting('last_good_day_eve'),
+  ]);
+  if (goodDayAlert === 'false' || lastEve === vn.key) return;
+
+  const tomorrow = dayFor(addDays(vn, 1));
+  if (tomorrow.verdict !== 'good') {
+    await store.setSetting('last_good_day_eve', vn.key);
+    return;
+  }
+  const res = await callZaloApi(
+    env.ZALO_BOT_TOKEN,
+    'sendMessage',
+    { chat_id: chatId, text: formatEveningGoodDay(tomorrow) },
+    fetchImpl
+  );
+  if (res.ok) {
+    await store.setSetting('last_good_day_eve', vn.key);
+  }
+}
+
+/** Dispatches due pending alerts atomically, handles retries/failures, and sends the 07:00 VN heartbeat and the 20:00 good-day heads-up. */
 export async function runCronTick(
   env: WorkerEnv,
   store: WorkerStore,
@@ -597,6 +672,7 @@ export async function runCronTick(
 
   if (chatId) {
     await maybeSendMorningSummary(env, store, chatId, nowMs, fetchImpl);
+    await maybeSendGoodDayEve(env, store, chatId, nowMs, fetchImpl);
   }
 
   return { sent, failed, skipped };

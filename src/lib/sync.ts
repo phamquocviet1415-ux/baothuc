@@ -27,6 +27,7 @@ export interface WorkerStatus {
   lastSend?: { at?: string; ok?: boolean; error?: string };
   lastCronAt?: string;
   morningSummary?: boolean;
+  goodDayAlert?: boolean;
 }
 
 interface WorkerConfig {
@@ -364,13 +365,14 @@ export function callUnlink(fetchImpl: typeof fetch = fetch): Promise<{
   return callWorkerJson('/api/unlink', 'POST', fetchImpl);
 }
 
-/** Updates remote Worker settings such as morning summary toggle (`PUT /api/settings`). */
+/** Updates remote Worker settings such as the morning summary and good-day toggles (`PUT /api/settings`). */
 export function callUpdateRemoteSettings(
-  patch: { morningSummary: boolean },
+  patch: { morningSummary?: boolean; goodDayAlert?: boolean },
   fetchImpl: typeof fetch = fetch
 ): Promise<{
   ok: boolean;
   morningSummary?: boolean;
+  goodDayAlert?: boolean;
   error?: string;
 }> {
   return callWorkerJson('/api/settings', 'PUT', fetchImpl, patch);

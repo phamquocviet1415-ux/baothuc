@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   db,
   ensureSeedData,
+  DATA_RESET_ID,
   createReminder,
   updateReminder,
   toggleCompleteReminder,
@@ -21,7 +22,7 @@ beforeEach(async () => {
 });
 
 describe('RemindersEisenhowerDB', () => {
-  it('seeds default list "Cá nhân" and 4 reminders across Q1..Q4 once (even concurrently)', async () => {
+  it('seeds only the default list "Cá nhân" once (even concurrently), with no sample reminders', async () => {
     await Promise.all([ensureSeedData(), ensureSeedData()]);
     await ensureSeedData();
     const lists = await db.lists.filter((l) => !l.deletedAt).toArray();
@@ -29,9 +30,30 @@ describe('RemindersEisenhowerDB', () => {
     expect(lists).toHaveLength(1);
     expect(lists[0].title).toBe('Cá nhân');
     expect(lists[0].isDefault).toBe(true);
-    expect(reminders).toHaveLength(4);
-    expect(new Set(reminders.map(getQuadrant))).toEqual(new Set(['Q1', 'Q2', 'Q3', 'Q4']));
+    expect(reminders).toHaveLength(0);
     expect(await getSetting('seeded')).toBe('true');
+    expect(await getSetting('dataResetId')).toBe(DATA_RESET_ID);
+  });
+
+  it('wipes old reminders, lists and notes once per DATA_RESET_ID but keeps worker settings', async () => {
+    await setSetting('seeded', 'true');
+    await setSetting('apiBaseUrl', 'https://example.workers.dev');
+    await db.lists.put({ id: 'old-list', title: 'Cũ', colorHex: '#000000', iconName: 'User', sortOrder: 0, isDefault: true, updatedAt: '2026-11-01T00:00:00Z' });
+    await db.reminders.put({ id: 'old-r', listId: 'old-list', title: 'Việc cũ', hasTime: false, isCompleted: false, isImportant: false, isUrgent: false, quadrantSortOrder: 0, alertOffsets: [0], updatedAt: '2026-11-01T00:00:00Z' });
+    await db.notes.put({ id: 'old-n', kind: 'note', title: 'Ghi chú cũ', content: '', headers: [], rows: [], rowCount: 0, source: 'app', updatedAt: '2026-11-01T00:00:00Z' });
+
+    await ensureSeedData();
+    expect(await db.reminders.count()).toBe(0);
+    expect(await db.notes.count()).toBe(0);
+    const lists = await db.lists.toArray();
+    expect(lists).toHaveLength(1);
+    expect(lists[0].id).not.toBe('old-list');
+    expect(await getSetting('apiBaseUrl')).toBe('https://example.workers.dev');
+
+    // Data created after the reset survives later app starts
+    const r = await createReminder({ title: 'Việc mới' });
+    await ensureSeedData();
+    expect(await db.reminders.get(r.id)).toBeDefined();
   });
 
   it('spawns next future reminder when completing a repeating task and deletes spawned child on uncheck', async () => {
@@ -103,8 +125,7 @@ describe('RemindersEisenhowerDB', () => {
     expect(r1.alertOffsets).toEqual([0]);
     expect(r1.isUrgent).toBe(true);
     expect(getQuadrant(r1)).toBe('Q1');
-    // Seeded Q1 has quadrantSortOrder 0, so r1 gets 1
-    expect(r1.quadrantSortOrder).toBe(1);
+    expect(r1.quadrantSortOrder).toBe(0);
 
     const r2 = await createReminder({
       title: 'Kế hoạch tháng sau',
@@ -113,7 +134,7 @@ describe('RemindersEisenhowerDB', () => {
     }, now);
     expect(r2.isUrgent).toBe(false);
     expect(getQuadrant(r2)).toBe('Q2');
-    expect(r2.quadrantSortOrder).toBe(1);
+    expect(r2.quadrantSortOrder).toBe(0);
   });
 
   it('updates reminder, moves quadrant with max+1 sortOrder, soft-deletes reminder, updates list and settings', async () => {
@@ -136,7 +157,7 @@ describe('RemindersEisenhowerDB', () => {
     expect(getQuadrant(moved)).toBe('Q2');
     expect(moved.isImportant).toBe(true);
     expect(moved.isUrgent).toBe(false);
-    expect(moved.quadrantSortOrder).toBe(1);
+    expect(moved.quadrantSortOrder).toBe(0);
     expect(moved.updatedAt).toBe(later.toISOString());
 
     await softDeleteReminder(r.id, later);
@@ -160,6 +181,6 @@ describe('RemindersEisenhowerDB', () => {
       createReminder({ title: 'B', isImportant: true, isUrgent: false }, now),
       createReminder({ title: 'C', isImportant: true, isUrgent: false }, now),
     ]);
-    expect([a.quadrantSortOrder, b.quadrantSortOrder, c.quadrantSortOrder].sort()).toEqual([1, 2, 3]);
+    expect([a.quadrantSortOrder, b.quadrantSortOrder, c.quadrantSortOrder].sort()).toEqual([0, 1, 2]);
   });
 });

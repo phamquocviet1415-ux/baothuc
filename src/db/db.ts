@@ -31,9 +31,6 @@ class RemindersEisenhowerDatabase extends Dexie {
 
 export const db = new RemindersEisenhowerDatabase();
 
-const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * HOUR_MS;
-
 async function nextQuadrantSortOrder(quadrant: Quadrant, excludeId?: string): Promise<number> {
   const inQuadrant = await db.reminders
     .filter((r) => !r.deletedAt && r.id !== excludeId && getQuadrant(r) === quadrant)
@@ -87,15 +84,27 @@ export async function setSetting(key: string, value: string): Promise<void> {
   await db.settings.put({ key, value });
 }
 
+/**
+ * Bump this id to wipe all reminders, lists and notes stored on every device
+ * the next time it opens the app. Worker connection settings are kept.
+ */
+export const DATA_RESET_ID = '2026-12-13';
+
 export async function ensureSeedData(now: Date = new Date()): Promise<void> {
-  await db.transaction('rw', db.lists, db.reminders, db.settings, async () => {
+  await db.transaction('rw', db.lists, db.reminders, db.notes, db.settings, async () => {
+    const reset = await db.settings.get('dataResetId');
+    if (reset?.value !== DATA_RESET_ID) {
+      await Promise.all([db.lists.clear(), db.reminders.clear(), db.notes.clear()]);
+      await db.settings.delete('seeded');
+      await db.settings.put({ key: 'dataResetId', value: DATA_RESET_ID });
+    }
+
     const seeded = await db.settings.get('seeded');
     if (seeded?.value === 'true') return;
 
     const existingListCount = await db.lists.filter((l) => !l.deletedAt).count();
     if (existingListCount > 0) return;
 
-    const nowIso = now.toISOString();
     const defaultList: TaskList = {
       id: crypto.randomUUID(),
       title: 'Cá nhân',
@@ -103,70 +112,10 @@ export async function ensureSeedData(now: Date = new Date()): Promise<void> {
       iconName: 'User',
       sortOrder: 0,
       isDefault: true,
-      updatedAt: nowIso,
+      updatedAt: now.toISOString(),
     };
 
-    const sampleReminders: Reminder[] = [
-      {
-        id: crypto.randomUUID(),
-        listId: defaultList.id,
-        title: 'Hoàn thành báo cáo tuần',
-        notes: 'Tổng hợp tiến độ dự án trước buổi họp',
-        dueDate: new Date(now.getTime() + 2 * HOUR_MS).toISOString(),
-        hasTime: true,
-        isCompleted: false,
-        isImportant: true,
-        isUrgent: true,
-        quadrantSortOrder: 0,
-        alertOffsets: [0],
-        updatedAt: nowIso,
-      },
-      {
-        id: crypto.randomUUID(),
-        listId: defaultList.id,
-        title: 'Lập kế hoạch mục tiêu tháng tới',
-        notes: 'Ưu tiên các đầu việc dài hạn quan trọng',
-        dueDate: new Date(now.getTime() + 3 * DAY_MS).toISOString(),
-        hasTime: true,
-        isCompleted: false,
-        isImportant: true,
-        isUrgent: false,
-        quadrantSortOrder: 0,
-        alertOffsets: [0],
-        updatedAt: nowIso,
-      },
-      {
-        id: crypto.randomUUID(),
-        listId: defaultList.id,
-        title: 'Phản hồi email đối tác',
-        notes: 'Xác nhận lịch hẹn và tài liệu đính kèm',
-        dueDate: new Date(now.getTime() + 4 * HOUR_MS).toISOString(),
-        hasTime: true,
-        isCompleted: false,
-        isImportant: false,
-        isUrgent: true,
-        quadrantSortOrder: 0,
-        alertOffsets: [0],
-        updatedAt: nowIso,
-      },
-      {
-        id: crypto.randomUUID(),
-        listId: defaultList.id,
-        title: 'Sắp xếp lại ghi chú và tài liệu cũ',
-        notes: 'Lưu trữ các tệp không còn sử dụng',
-        dueDate: new Date(now.getTime() + 7 * DAY_MS).toISOString(),
-        hasTime: false,
-        isCompleted: false,
-        isImportant: false,
-        isUrgent: false,
-        quadrantSortOrder: 0,
-        alertOffsets: [0],
-        updatedAt: nowIso,
-      },
-    ];
-
     await db.lists.put(defaultList);
-    await db.reminders.bulkPut(sampleReminders);
     await db.settings.put({ key: 'seeded', value: 'true' });
   });
 }

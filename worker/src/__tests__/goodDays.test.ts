@@ -135,3 +135,38 @@ describe('Thông Thư good-day reminders via Zalo', () => {
     expect(jdFromDate(20, 12, 2026)).toBe(dayFor({ day: 20, month: 12, year: 2026 }).jd);
   });
 });
+
+describe('good-day test message', () => {
+  it('POST /api/test-good-day sends a sample for the next good day', async () => {
+    const store = createInMemoryWorkerStore();
+    await store.setSetting('chat_id', 'chat-1');
+    const rec = recordingFetch();
+    const res = await handleRequest(
+      new Request('https://w.dev/api/test-good-day', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer app-secret' },
+      }),
+      ENV,
+      store,
+      rec.fetch
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; date: string };
+    expect(body.ok).toBe(true);
+    expect(rec.sent).toHaveLength(1);
+    expect(rec.sent[0]).toContain('TIN THỬ');
+    expect(rec.sent[0]).toContain('NHẮC NGÀY TỐT');
+  });
+
+  it('cron honours a one-shot good_day_test_request flag', async () => {
+    const store = createInMemoryWorkerStore();
+    await store.setSetting('chat_id', 'chat-1');
+    await store.setSetting('good_day_test_request', '1');
+    const rec = recordingFetch();
+    await runCronTick(ENV, store, vnIso(FROM, 10, 0), rec.fetch);
+    await runCronTick(ENV, store, vnIso(FROM, 10, 1), rec.fetch);
+    expect(rec.sent).toHaveLength(1);
+    expect(rec.sent[0]).toContain('TIN THỬ');
+    expect(await store.getSetting('good_day_test_request')).toBeNull();
+  });
+});

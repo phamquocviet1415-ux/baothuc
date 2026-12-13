@@ -10,6 +10,7 @@ import { computeDueAtIso, getQuadrant, shouldAutoUrgent } from '../../src/lib/do
 import {
   addDays,
   dayFor,
+  findGoodDays,
   formatDayDetail,
   formatEveningGoodDay,
   formatGoodDayList,
@@ -375,6 +376,15 @@ async function handleApiRoute(
     return jsonResponse({ ok: true, id, dueAt }, 200, env);
   }
 
+  if (req.method === 'POST' && pathname === '/api/test-good-day') {
+    const chatId = await store.getSetting('chat_id');
+    if (!chatId) {
+      return jsonResponse({ ok: false, error: UNLINKED_ERROR }, 400, env);
+    }
+    const res = await sendGoodDayTest(env, chatId, Date.now(), fetchImpl);
+    return jsonResponse(res, res.ok ? 200 : 502, env);
+  }
+
   if (req.method === 'POST' && pathname === '/api/unlink') {
     await Promise.all([
       store.deleteSetting('chat_id'),
@@ -541,6 +551,25 @@ async function maybeSendMorningSummary(
   }
 }
 
+/** Sends a sample of the evening heads-up for the next good day (from tomorrow on). */
+async function sendGoodDayTest(
+  env: WorkerEnv,
+  chatId: string,
+  nowMs: number,
+  fetchImpl: typeof fetch
+): Promise<{ ok: boolean; date?: string; error?: string }> {
+  const next = findGoodDays(addDays(vnNow(nowMs), 1), 1, 120)[0];
+  if (!next) return { ok: false, error: 'Không tìm thấy ngày tốt trong 120 ngày tới' };
+  const text = `🧪 TIN THỬ — đây là mẫu tin sẽ gửi lúc 20:00 tối hôm trước ngày tốt.\n\n${formatEveningGoodDay(next).replace(
+    'ngày mai là ngày tốt',
+    `ngày ${next.solar.day}/${next.solar.month} là ngày tốt`
+  )}`;
+  const res = await callZaloApi(env.ZALO_BOT_TOKEN, 'sendMessage', { chat_id: chatId, text }, fetchImpl);
+  return res.ok
+    ? { ok: true, date: `${next.solar.year}-${String(next.solar.month).padStart(2, '0')}-${String(next.solar.day).padStart(2, '0')}` }
+    : { ok: false, error: formatZaloError(res.error_code, res.httpStatus, res.description ?? 'Send failed') };
+}
+
 /** At 20:00 VN, if tomorrow is a good day for the profile, send a heads-up once. */
 async function maybeSendGoodDayEve(
   env: WorkerEnv,
@@ -673,6 +702,11 @@ export async function runCronTick(
   if (chatId) {
     await maybeSendMorningSummary(env, store, chatId, nowMs, fetchImpl);
     await maybeSendGoodDayEve(env, store, chatId, nowMs, fetchImpl);
+    // One-shot test request (set from the D1 console): send the sample, then clear the flag.
+    if (await store.getSetting('good_day_test_request')) {
+      await store.deleteSetting('good_day_test_request');
+      await sendGoodDayTest(env, chatId, nowMs, fetchImpl);
+    }
   }
 
   return { sent, failed, skipped };

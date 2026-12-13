@@ -21,6 +21,7 @@ import {
   callSetupWebhook,
   callTestScheduled,
   callUnlink,
+  callSendGoodDayTest,
   callUpdateRemoteSettings,
   fetchWorkerStatus,
   syncPendingReminders,
@@ -66,6 +67,7 @@ export function SettingsModal({
   const [webhookFeedback, setWebhookFeedback] = useState<string | null>(null);
   const [testText, setTestText] = useState('');
   const [isSendingTest, setIsSendingTest] = useState(false);
+  const [goodDayTest, setGoodDayTest] = useState<{ busy: boolean; message?: string; ok?: boolean }>({ busy: false });
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [isSchedulingTest, setIsSchedulingTest] = useState(false);
   const [scheduledResult, setScheduledResult] = useState<{
@@ -186,6 +188,18 @@ export function SettingsModal({
       const latest = await fetchWorkerStatus();
       onStatusChange(latest);
     }
+  }
+
+  async function handleSendGoodDayTest() {
+    setGoodDayTest({ busy: true });
+    const res = await callSendGoodDayTest();
+    setGoodDayTest({
+      busy: false,
+      ok: res.ok,
+      message: res.ok
+        ? `✅ Đã gửi mẫu tin nhắc cho ngày tốt ${res.date?.split('-').reverse().join('/') ?? ''}`
+        : `❌ ${res.error ?? 'Gửi thất bại'}`,
+    });
   }
 
   async function handleSendTest() {
@@ -566,31 +580,47 @@ export function SettingsModal({
         </div>
 
         {/* Good-day (Thông Thư) reminder toggle */}
-        <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Star className="w-5 h-5 text-red-500 fill-red-500 shrink-0" />
-            <div>
-              <p className="text-xs font-bold">Nhắc ngày tốt (Lịch Thông Thư)</p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                20:00 tối hôm trước ngày tốt + dòng Thông Thư trong tin 07:00. Lệnh bot: /ngaytot, /lich
-              </p>
+        <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Star className="w-5 h-5 text-red-500 fill-red-500 shrink-0" />
+              <div>
+                <p className="text-xs font-bold">Nhắc ngày tốt (Lịch Thông Thư)</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  20:00 tối hôm trước ngày tốt + dòng Thông Thư trong tin 07:00. Lệnh bot: /ngaytot, /lich
+                </p>
+              </div>
             </div>
+  
+            <button
+              type="button"
+              role="switch"
+              aria-checked={status?.goodDayAlert ?? true}
+              onClick={handleToggleGoodDayAlert}
+              disabled={!status?.authOk}
+              className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold transition ${
+                (status?.goodDayAlert ?? true)
+                  ? 'bg-teal-600 text-white'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {(status?.goodDayAlert ?? true) ? 'Đang bật' : 'Đang tắt'}
+            </button>
           </div>
-
           <button
             type="button"
-            role="switch"
-            aria-checked={status?.goodDayAlert ?? true}
-            onClick={handleToggleGoodDayAlert}
-            disabled={!status?.authOk}
-            className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold transition ${
-              (status?.goodDayAlert ?? true)
-                ? 'bg-teal-600 text-white'
-                : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-            }`}
+            onClick={handleSendGoodDayTest}
+            disabled={goodDayTest.busy || !status?.linked?.ok}
+            className="w-full min-h-[40px] rounded-xl text-xs font-bold border border-red-200 dark:border-red-500/30 text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-500/10 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
           >
-            {(status?.goodDayAlert ?? true) ? 'Đang bật' : 'Đang tắt'}
+            {goodDayTest.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+            Gửi thử tin nhắc ngày tốt
           </button>
+          {goodDayTest.message && (
+            <p className={`text-[11px] ${goodDayTest.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600'}`}>
+              {goodDayTest.message}
+            </p>
+          )}
         </div>
 
         {/* Test Message & Scheduled Test */}

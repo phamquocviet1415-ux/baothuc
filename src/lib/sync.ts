@@ -365,6 +365,15 @@ export function callUnlink(fetchImpl: typeof fetch = fetch): Promise<{
   return callWorkerJson('/api/unlink', 'POST', fetchImpl);
 }
 
+/** Sends a sample good-day (Thông Thư) reminder to the linked Zalo chat (`POST /api/test-good-day`). */
+export function callSendGoodDayTest(fetchImpl: typeof fetch = fetch): Promise<{
+  ok: boolean;
+  date?: string;
+  error?: string;
+}> {
+  return callWorkerJson('/api/test-good-day', 'POST', fetchImpl);
+}
+
 /** Updates remote Worker settings such as the morning summary and good-day toggles (`PUT /api/settings`). */
 export function callUpdateRemoteSettings(
   patch: { morningSummary?: boolean; goodDayAlert?: boolean },

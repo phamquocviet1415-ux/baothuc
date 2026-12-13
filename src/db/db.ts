@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { AlertOffset, NoteDocument, Quadrant, Reminder, TaskList } from '../types/models';
+import type { AlertOffset, Quadrant, Reminder, TaskList } from '../types/models';
 import { computeNextDueDate, getQuadrant, quadrantFlags, shouldAutoUrgent } from '../lib/domain';
 
 export interface SettingEntry {
@@ -10,7 +10,6 @@ export interface SettingEntry {
 class RemindersEisenhowerDatabase extends Dexie {
   lists!: EntityTable<TaskList, 'id'>;
   reminders!: EntityTable<Reminder, 'id'>;
-  notes!: EntityTable<NoteDocument, 'id'>;
   settings!: EntityTable<SettingEntry, 'key'>;
 
   constructor() {
@@ -25,6 +24,10 @@ class RemindersEisenhowerDatabase extends Dexie {
       reminders: 'id, listId, dueDate, isCompleted, quadrantSortOrder, spawnedFromId, updatedAt',
       notes: 'id, kind, updatedAt',
       settings: 'key',
+    });
+    // v3: the Notes & Excel feature was removed; drop its table.
+    this.version(3).stores({
+      notes: null,
     });
   }
 }
@@ -85,16 +88,16 @@ export async function setSetting(key: string, value: string): Promise<void> {
 }
 
 /**
- * Bump this id to wipe all reminders, lists and notes stored on every device
+ * Bump this id to wipe all reminders and lists stored on every device
  * the next time it opens the app. Worker connection settings are kept.
  */
 export const DATA_RESET_ID = '2026-12-13';
 
 export async function ensureSeedData(now: Date = new Date()): Promise<void> {
-  await db.transaction('rw', db.lists, db.reminders, db.notes, db.settings, async () => {
+  await db.transaction('rw', db.lists, db.reminders, db.settings, async () => {
     const reset = await db.settings.get('dataResetId');
     if (reset?.value !== DATA_RESET_ID) {
-      await Promise.all([db.lists.clear(), db.reminders.clear(), db.notes.clear()]);
+      await Promise.all([db.lists.clear(), db.reminders.clear()]);
       await db.settings.delete('seeded');
       await db.settings.put({ key: 'dataResetId', value: DATA_RESET_ID });
     }
@@ -378,72 +381,5 @@ export async function softDeleteList(listId: string, now: Date = new Date()): Pr
     }
 
     return reminders.length;
-  });
-}
-
-export async function createNoteDocument(
-  input: Partial<NoteDocument> & { title: string; kind: NoteDocument['kind'] },
-  now: Date = new Date()
-): Promise<NoteDocument> {
-  return db.transaction('rw', db.notes, async () => {
-    const nowIso = now.toISOString();
-    const rows = input.rows ? [...input.rows] : [];
-    const doc: NoteDocument = {
-      id: input.id ?? crypto.randomUUID(),
-      kind: input.kind,
-      title: input.title.trim() || 'Không tiêu đề',
-      content: input.content ?? '',
-      fileName: input.fileName,
-      headers: input.headers ? [...input.headers] : [],
-      rows,
-      rowCount: input.rowCount ?? rows.length,
-      source: input.source ?? 'app',
-      syncedAt: input.syncedAt,
-      updatedAt: input.updatedAt ?? nowIso,
-      deletedAt: input.deletedAt,
-    };
-    await db.notes.put(doc);
-    return doc;
-  });
-}
-
-export async function updateNoteDocument(
-  id: string,
-  patch: Partial<NoteDocument>,
-  now: Date = new Date()
-): Promise<NoteDocument> {
-  return db.transaction('rw', db.notes, async () => {
-    const existing = await db.notes.get(id);
-    if (!existing) {
-      throw new Error(`NoteDocument not found: ${id}`);
-    }
-    const rows = patch.rows ? [...patch.rows] : existing.rows;
-    const updated: NoteDocument = {
-      ...existing,
-      ...patch,
-      id: existing.id,
-      headers: patch.headers ? [...patch.headers] : existing.headers,
-      rows,
-      rowCount: patch.rowCount ?? rows.length,
-      updatedAt: now.toISOString(),
-    };
-    await db.notes.put(updated);
-    return updated;
-  });
-}
-
-export async function softDeleteNoteDocument(
-  id: string,
-  now: Date = new Date()
-): Promise<void> {
-  await db.transaction('rw', db.notes, async () => {
-    const existing = await db.notes.get(id);
-    if (!existing) return;
-    const nowIso = now.toISOString();
-    await db.notes.put({
-      ...existing,
-      deletedAt: nowIso,
-      updatedAt: nowIso,
-    });
   });
 }

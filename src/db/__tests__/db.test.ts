@@ -35,16 +35,15 @@ describe('RemindersEisenhowerDB', () => {
     expect(await getSetting('dataResetId')).toBe(DATA_RESET_ID);
   });
 
-  it('wipes old reminders, lists and notes once per DATA_RESET_ID but keeps worker settings', async () => {
+  it('wipes old reminders and lists once per DATA_RESET_ID but keeps worker settings', async () => {
     await setSetting('seeded', 'true');
     await setSetting('apiBaseUrl', 'https://example.workers.dev');
     await db.lists.put({ id: 'old-list', title: 'Cũ', colorHex: '#000000', iconName: 'User', sortOrder: 0, isDefault: true, updatedAt: '2026-11-01T00:00:00Z' });
     await db.reminders.put({ id: 'old-r', listId: 'old-list', title: 'Việc cũ', hasTime: false, isCompleted: false, isImportant: false, isUrgent: false, quadrantSortOrder: 0, alertOffsets: [0], updatedAt: '2026-11-01T00:00:00Z' });
-    await db.notes.put({ id: 'old-n', kind: 'note', title: 'Ghi chú cũ', content: '', headers: [], rows: [], rowCount: 0, source: 'app', updatedAt: '2026-11-01T00:00:00Z' });
 
     await ensureSeedData();
     expect(await db.reminders.count()).toBe(0);
-    expect(await db.notes.count()).toBe(0);
+    expect(db.tables.map((t) => t.name)).not.toContain('notes');
     const lists = await db.lists.toArray();
     expect(lists).toHaveLength(1);
     expect(lists[0].id).not.toBe('old-list');

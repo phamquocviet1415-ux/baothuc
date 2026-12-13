@@ -30,11 +30,13 @@ import { SettingsModal } from './components/SettingsModal';
 import { TodayScreen } from './screens/TodayScreen';
 import { MatrixScreen } from './screens/MatrixScreen';
 import { ListsScreen } from './screens/ListsScreen';
+import { CalendarScreen } from './screens/CalendarScreen';
 
 const TAB_TITLES: Record<TabKey, string> = {
   today: 'Hôm nay',
   matrix: 'Ma trận Eisenhower',
   lists: 'Danh sách',
+  calendar: 'Lịch Thông Thư',
 };
 
 export default function App() {
@@ -244,6 +246,8 @@ export default function App() {
           }
         />
       )}
+
+      {activeTab === 'calendar' && <CalendarScreen />}
 
       <BottomNav
         activeTab={activeTab}

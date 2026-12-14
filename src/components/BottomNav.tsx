@@ -25,7 +25,8 @@ export function BottomNav({
   return (
     <nav
       aria-label="Điều hướng chính"
-      className="shrink-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200/80 dark:border-slate-800 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+      className="shrink-0 bg-white/95 text-slate-900 backdrop-blur border-t border-slate-200/80 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+      style={{ colorScheme: 'light' }}
     >
       <div className="max-w-lg mx-auto flex items-center justify-between gap-1.5">
         <div className="flex-1 grid grid-cols-4 gap-1">
@@ -39,8 +40,8 @@ export function BottomNav({
                 onClick={() => onSelectTab(tab.key)}
                 className={`min-h-[48px] rounded-xl px-2 py-1 flex flex-col items-center justify-center gap-0.5 text-xs font-medium transition-colors ${
                   isActive
-                    ? 'text-teal-600 dark:text-teal-400 bg-teal-500/10 font-semibold'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    ? 'text-teal-600 bg-teal-500/10 font-semibold'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <div className="relative flex items-center justify-center">
